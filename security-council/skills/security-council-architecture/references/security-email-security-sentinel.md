@@ -2,7 +2,7 @@
 type: Reference
 title: Security Email Security Sentinel
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z

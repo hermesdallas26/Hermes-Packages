@@ -2,7 +2,7 @@
 type: Reference
 title: Security File Integrity Monitoring
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z
@@ -123,7 +123,7 @@ cat > ~/.hermes/security_council/update_baseline.sh << 'EOF'
 #!/bin/bash
 # Update file integrity baselines after approved changes
 
-HERMES_HOME="/home/cleonard23/.hermes"
+HERMES_HOME="~/.hermes/.hermes"
 STATE_DIR="$HERMES_HOME/security_council/state"
 BASELINE_FILE="$STATE_DIR/fs_baselines.json"
 
@@ -166,7 +166,7 @@ chmod +x ~/.hermes/security_council/update_baseline.sh
 
 When the Sentinel detects a hash mismatch:
 ```
-🚨 SEC-024: File modified /home/cleonard23/.hermes/config.yaml
+🚨 SEC-024: File modified ~/.hermes/.hermes/config.yaml
 ```
 
 A finding is created with:
@@ -206,7 +206,7 @@ git commit -m "Update config: switch to Claude 4.6"
 UPDATE security_findings 
 SET status = 'resolved', 
     resolved_at = datetime('now'), 
-    approved_by = 'chadillac23',
+    approved_by = 'USER',
     resolution_notes = 'Acknowledged as benign change. Git updated, baseline refreshed.'
 WHERE finding_id = 'SEC-024';
 ```

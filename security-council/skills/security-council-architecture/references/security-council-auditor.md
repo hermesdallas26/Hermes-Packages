@@ -2,7 +2,7 @@
 type: Reference
 title: Security Council Auditor
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z
@@ -14,7 +14,7 @@ timestamp: 2026-07-01T18:52:59Z
 name: security-council-auditor
 description: Daily security auditor for Hermes Security Council - scans system for vulnerabilities, config drift, and policy violations
 version: 1.0.0
-author: cleonard23
+author: USER
 category: devops
 tags: [security, monitoring, audit, hardening, raspberry-pi]
 ---
@@ -108,7 +108,7 @@ Monitored paths:
 ```python
 delegate_task(
     goal="Run full security audit and report all findings",
-    context="Hermes Security Council - Daily Auditor scan. Use /home/cleonard23/.hermes/security_council/auditor.py",
+    context="Hermes Security Council - Daily Auditor scan. Use ~/.hermes/.hermes/security_council/auditor.py",
     toolsets=["terminal", "file", "execute_code"]
 )
 ```
@@ -116,7 +116,7 @@ delegate_task(
 ### Scheduled (Cron)
 ```crontab
 # Daily at 09:00
-0 9 * * * cd /home/cleonard23/.hermes/hermes-agent && venv/bin/python -c "
+0 9 * * * cd ~/.hermes/.hermes/hermes-agent && venv/bin/python -c "
 from tools.delegate_tool import delegate_task
 delegate_task(
     goal='Execute daily security audit',
@@ -139,7 +139,7 @@ Action Required: Run 'sudo apt upgrade openssh-server'
 
 ⚠️ SEC-002 - LOW: File permissions on ~/.hermes/logs
 Category: permissions
-Resource: /home/cleonard23/.hermes/logs
+Resource: ~/.hermes/.hermes/logs
 Current: 755 (world-readable)
 Recommended: 700
 Auto-approvable: Yes (8h time-box)
@@ -148,7 +148,7 @@ Action: chmod 700 ~/.hermes/logs
 
 ## Database Schema
 
-See: `/home/cleonard23/.hermes/security_council/schema.sql`
+See: `~/.hermes/.hermes/security_council/schema.sql`
 
 Key tables:
 - `security_findings` - All detected issues

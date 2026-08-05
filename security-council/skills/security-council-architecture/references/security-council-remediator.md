@@ -2,7 +2,7 @@
 type: Reference
 title: Security Council Remediator
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z
@@ -190,7 +190,7 @@ delegate_task(
 
 **Verification:** Package upgraded to 0.7.0+rpt20260205-1
 **Rollback Command:** `sudo apt install libcamera-ipa=0.6.0+rpt20251202-1`
-**Rollback Stored:** /home/cleonard23/.hermes/security_council/rollback/SEC-001.sh
+**Rollback Stored:** ~/.hermes/.hermes/security_council/rollback/SEC-001.sh
 
 **Status:** RESOLVED
 ```

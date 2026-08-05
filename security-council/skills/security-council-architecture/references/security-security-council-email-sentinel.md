@@ -2,7 +2,7 @@
 type: Reference
 title: Security Security Council Email Sentinel
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z
@@ -155,7 +155,7 @@ def move_email_to_spam(message_id: str) -> bool:
     creds = service_account.Credentials.from_service_account_file(
         '/var/lib/email-sentinel/service-account.json',
         scopes=['https://www.googleapis.com/auth/gmail.modify'],
-        subject='hermesdallas@agent-lab.co'
+        subject='email@example.com'
     )
     service = build('gmail', 'v1', credentials=creds)
     

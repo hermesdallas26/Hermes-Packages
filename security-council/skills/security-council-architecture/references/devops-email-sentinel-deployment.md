@@ -2,7 +2,7 @@
 type: Reference
 title: Devops Email Sentinel Deployment
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z
@@ -80,7 +80,7 @@ OPENROUTER_API_KEY=sk-or-xxx
 
 # Gmail Configuration
 GMAIL_SERVICE_ACCOUNT_JSON=/var/lib/email-sentinel/service-account.json
-GMAIL_USER_EMAIL=hermesdallas@agent-lab.co
+GMAIL_USER_EMAIL=email@example.com
 
 # State Database
 STATE_DB_PATH=/var/lib/email-sentinel/state.db
@@ -126,7 +126,7 @@ sudo -u email-sentinel bash -c '
 
 **Fix**: Update env file:
 ```bash
-PUBSUB_TOPIC=projects/hermes-dallas-integration/topics/gmail-new-messages
+PUBSUB_TOPIC=projects/HERMES-NODE-integration/topics/gmail-new-messages
 ```
 
 ### Error: "Service account credentials not found"
@@ -350,7 +350,7 @@ from googleapiclient.discovery import build
 creds = service_account.Credentials.from_service_account_file(
     '/var/lib/email-sentinel/service-account.json',
     scopes=['https://www.googleapis.com/auth/gmail.readonly'],
-    subject='hermesdallas@agent-lab.co'
+    subject='email@example.com'
 )
 service = build('gmail', 'v1', credentials=creds)
 profile = service.users().getProfile(userId='me').execute()
@@ -426,7 +426,7 @@ from googleapiclient.discovery import build
 creds = service_account.Credentials.from_service_account_file(
     '/var/lib/email-sentinel/service-account.json',
     scopes=['https://www.googleapis.com/auth/gmail.readonly'],  # Start with readonly
-    subject='hermesdallas@agent-lab.co'
+    subject='email@example.com'
 )
 service = build('gmail', 'v1', credentials=creds)
 profile = service.users().getProfile(userId='me').execute()
@@ -468,7 +468,7 @@ sudo -u email-sentinel head /etc/email-sentinel/service-account.json
 
 **Common locations after project changes**:
 - `/var/lib/email-sentinel/service-account.json` (correct location)
-- `/home/cleonard23/.hermes/hermes-agent/.hermes/service-account.json` (wrong, permission denied for service user)
+- `~/.hermes/.hermes/hermes-agent/.hermes/service-account.json` (wrong, permission denied for service user)
 - `~/.hermes/hermes-agent/.hermes/service-account.json` (relative symlink causes issues)
 
 ### Error: Webhook returns 501 "Unsupported method ('POST')"
@@ -570,7 +570,7 @@ def move_email_to_spam(message_id: str) -> bool:
         creds = service_account.Credentials.from_service_account_file(
             '/var/lib/email-sentinel/service-account.json',
             scopes=['https://www.googleapis.com/auth/gmail.modify'],
-            subject='hermesdallas@agent-lab.co'
+            subject='email@example.com'
         )
         service = build('gmail', 'v1', credentials=creds, cache_discovery=False)
         
@@ -1118,7 +1118,7 @@ tail -f /var/log/email-sentinel/notifier.log
 
 ## Testing the End-to-End Flow
 
-**Send a test email** to `hermesdallas@agent-lab.co`:
+**Send a test email** to `email@example.com`:
 - From: A new/untrusted email address
 - Subject: Something suspicious like "URGENT: IRS Legal Action Pending"
 
@@ -1160,7 +1160,7 @@ from googleapiclient.discovery import build
 creds = service_account.Credentials.from_service_account_file(
     '/var/lib/email-sentinel/service-account.json',
     scopes=['https://www.googleapis.com/auth/gmail.readonly'],
-    subject='hermesdallas@agent-lab.co'
+    subject='email@example.com'
 )
 service = build('gmail', 'v1', credentials=creds)
 results = service.users().messages().list(userId='me', labelIds=['SPAM'], maxResults=5).execute()
@@ -1206,7 +1206,7 @@ from googleapiclient.discovery import build
 creds = service_account.Credentials.from_service_account_file(
     '/var/lib/email-sentinel/service-account.json',
     scopes=['https://www.googleapis.com/auth/gmail.readonly'],
-    subject='hermesdallas@agent-lab.co'
+    subject='email@example.com'
 )
 service = build('gmail', 'v1', credentials=creds)
 
@@ -1237,7 +1237,7 @@ from googleapiclient.discovery import build
 creds = service_account.Credentials.from_service_account_file(
     '/var/lib/email-sentinel/service-account.json',
     scopes=['https://www.googleapis.com/auth/gmail.readonly'],
-    subject='hermesdallas@agent-lab.co'
+    subject='email@example.com'
 )
 service = build('gmail', 'v1', credentials=creds)
 

@@ -2,7 +2,7 @@
 type: Reference
 title: Unexpected Ssh Connection Response
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z
@@ -56,13 +56,13 @@ sudo kill <PID>
 
 ### 4. Block the IP via firewall
 
-**On Ubuntu/Debian with UFW (agent-lab-controller, DigitalOcean droplets):**
+**On Ubuntu/Debian with UFW (CONTROLLER-NODE, DigitalOcean droplets):**
 ```bash
 sudo ufw deny from <suspicious-ip> to any
 sudo ufw reload  # UFW auto-reloads on rule add
 ```
 
-**On RPi5 with nftables (Hermes-Dallas):** UFW is not available because RPi5 uses nftables, not iptables kernel modules. Use nftables directly:
+**On RPi5 with nftables (HERMES-NODE):** UFW is not available because RPi5 uses nftables, not iptables kernel modules. Use nftables directly:
 ```bash
 # Create filter table + input chain (one-time setup)
 sudo nft add table inet filter
@@ -91,7 +91,7 @@ Block the IP on every node that has internet-facing SSH, not just the targeted o
 
 ## Case Study: 2026-05-26
 
-Two unknown IPs were found connected to agent-lab-controller's SSH port:
+Two unknown IPs were found connected to CONTROLLER-NODE's SSH port:
 
 | IP | Reverse DNS | Behavior | Action |
 |---|---|---|---|

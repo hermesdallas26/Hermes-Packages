@@ -2,7 +2,7 @@
 type: Reference
 title: Stale Remediating Findings
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z
@@ -36,7 +36,7 @@ Multiple codepaths and race conditions can leave the DB out of sync:
 ### Quick Audit
 ```python
 import sqlite3
-conn = sqlite3.connect('/home/cleonard23/.hermes/security_council/security.db')
+conn = sqlite3.connect('~/.hermes/.hermes/security_council/security.db')
 c = conn.cursor()
 c.execute('''
   SELECT finding_id, title, status, detected_at, executed_at, affected_resource, current_state
@@ -51,7 +51,7 @@ for r in c.fetchall():
 ### Verify Package State
 ```python
 import sqlite3, subprocess
-conn = sqlite3.connect('/home/cleonard23/.hermes/security_council/security.db')
+conn = sqlite3.connect('~/.hermes/.hermes/security_council/security.db')
 c = conn.cursor()
 c.execute('SELECT DISTINCT affected_resource FROM security_findings WHERE status != "resolved" AND category="package"')
 for (pkg,) in c.fetchall():
@@ -72,7 +72,7 @@ git -C ~/.hermes diff HEAD~1 HEAD -- <affected_resource>
 import sqlite3
 from datetime import datetime
 
-conn = sqlite3.connect('/home/cleonard23/.hermes/security_council/security.db')
+conn = sqlite3.connect('~/.hermes/.hermes/security_council/security.db')
 c = conn.cursor()
 now = datetime.now().isoformat()
 

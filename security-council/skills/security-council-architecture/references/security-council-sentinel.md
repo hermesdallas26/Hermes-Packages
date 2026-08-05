@@ -2,7 +2,7 @@
 type: Reference
 title: Security Council Sentinel
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z
@@ -95,7 +95,7 @@ auditctl -w /usr/bin/sudo -p x -k sudo_exec
 
 ### 3. Filesystem Watch
 Monitored paths:
-- `/home/cleonard23/.hermes/` - Hermes configuration changes
+- `~/.hermes/.hermes/` - Hermes configuration changes
 - `/etc/ssh/` - SSH key/config modifications
 - `/etc/sudoers.d/` - Sudo rule changes
 - `/tmp/` - Suspicious executable creation
@@ -116,7 +116,7 @@ ss -tn | grep ESTAB
 ### Standalone Mode
 ```bash
 # Start sentinel manually
-python3 /home/cleonard23/.hermes/security_council/sentinel.py
+python3 ~/.hermes/.hermes/security_council/sentinel.py
 
 # Run as systemd service
 systemctl --user start security-sentinel
@@ -131,8 +131,8 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/home/cleonard23/.hermes/hermes-agent/venv/bin/python \
-    /home/cleonard23/.hermes/security_council/sentinel.py
+ExecStart=~/.hermes/.hermes/hermes-agent/venv/bin/python \
+    ~/.hermes/.hermes/security_council/sentinel.py
 Restart=always
 RestartSec=5
 
@@ -150,7 +150,7 @@ Sentinel generates two types of outputs:
 **Sentinel Alert:** Sudo authentication failure spike
 **Time:** 2026-04-01 14:32:15 UTC
 **Details:**
-- User: cleonard23
+- User: USER
 - Failed attempts: 5 in 2 minutes
 - Source: local
 

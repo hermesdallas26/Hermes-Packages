@@ -2,7 +2,7 @@
 type: Reference
 title: Stale Package Findings Reconciliation
 description: 
-node: hermes-dallas
+node: target-node
 okf_version: "0.1"
 tags: [skill, reference]
 timestamp: 2026-07-01T18:52:59Z
@@ -14,7 +14,7 @@ timestamp: 2026-07-01T18:52:59Z
 
 **Date:** 2026-05-27  
 **Detected by:** User question after seeing the daily morning briefing  
-**Node affected:** hermes-dallas (RPi5, Debian 13), hermes-si
+**Node affected:** TARGET-NODE (Debian 13), TARGET-NODE
 
 **Scale:** 33 stale findings (12 critical, 21 high, 1 medium) on Dallas + 1 consolidated finding on SI, all falsely "open" while every package was already at or past the target version.
 
