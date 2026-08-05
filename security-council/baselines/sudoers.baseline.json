@@ -1,0 +1,7 @@
+{
+  "path": "/etc/sudoers",
+  "hash": "",
+  "permissions": "440",
+  "owner": "root:root",
+  "created_at": "INSTALL_DATE"
+}

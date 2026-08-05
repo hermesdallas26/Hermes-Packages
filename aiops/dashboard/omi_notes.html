@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Omi Notes - AIOps Dashboard</title>
+    <script>
+    const POLL_INTERVAL = 30000;
+    let pollTimer = null;
+    let lastData = null;
+
+    async function fetchData() {
+        try {
+            const response = await fetch('/api/omi_notes');
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            updatePage(data);
+            updateConnectionStatus(true);
+            lastData = data;
+        } catch (err) {
+            console.error('Fetch failed:', err);
+            updateConnectionStatus(false);
+        }
+    }
+
+    function escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
+    function formatTime(iso) {
+        if (!iso) return '—';
+        try {
+            const d = new Date(iso);
+            return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        } catch { return iso; }
+    }
+
+    function confidenceBadge(conf) {
+        if (conf >= 0.8) return '<span class="status-badge st-green">High</span>';
+        if (conf >= 0.5) return '<span class="status-badge st-yellow">Medium</span>';
+        return '<span class="status-badge st-red">Low</span>';
+    }
+
+    function statusBadge(status) {
+        const map = {
+            'open': 'st-yellow',
+            'reviewed': 'st-blue',
+            'actioned': 'st-green',
+            'closed': 'st-gray',
+            'uncertain': 'st-red'
+        };
+        const cls = map[status] || 'st-gray';
+        return `<span class="status-badge ${cls}">${escapeHtml(status)}</span>`;
+    }
+
+    function classificationBadge(cls) {
+        const map = {
+            'parking_lot_item': '🔴 PL',
+            'omi_note': '🔵 ON',
+            'no_action': '⚪ NA'
+        };
+        return map[cls] || cls;
+    }
+
+    function updatePage(data) {
+        // Update stats
+        const stats = data.stats || {};
+        document.getElementById('stat-total').textContent = stats.total || 0;
+        document.getElementById('stat-open').textContent = (stats.by_status || {}).open || 0;
+        document.getElementById('stat-actioned').textContent = (stats.by_status || {}).actioned || 0;
+        document.getElementById('stat-pl').textContent = (stats.by_classification || {}).parking_lot_item || 0;
+
+        // Processing stats
+        const ps = data.processing_stats || {};
+        document.getElementById('proc-total').textContent = ps.total || 0;
+        document.getElementById('proc-processed').textContent = ps.processed || 0;
+        document.getElementById('proc-skipped').textContent = ps.skipped || 0;
+        document.getElementById('proc-errors').textContent = ps.errors || 0;
+
+        // Update timestamp
+        document.querySelector('.timestamp').textContent = 'Updated: ' + formatTime(data.generated_at);
+
+        // Render notes
+        const container = document.getElementById('notes-container');
+        const notes = data.notes || [];
+        if (notes.length === 0) {
+            container.innerHTML = '<div class="empty-state">No Omi Notes yet. Processed transcripts will appear here.</div>';
+            return;
+        }
+
+        container.innerHTML = notes.map(note => {
+            const ef = note.extracted_fields || {};
+            const dates = (ef.dates || []).join(', ') || '—';
+            const contacts = (ef.contacts || []).join(', ') || '—';
+            const locations = (ef.locations || []).join(', ') || '—';
+            const verbs = (ef.action_verbs || []).join(', ') || '—';
+            const priority = ef.priority || 'low';
+            const actions = note.action_taken || [];
+
+            return `
+            <div class="note-card" onclick="toggleDetail('${escapeHtml(note.on_id)}')">
+                <div class="note-header">
+                    <span class="note-id">${escapeHtml(note.on_id)}</span>
+                    <span class="note-classification">${classificationBadge(note.classification)}</span>
+                    ${note.sub_classification ? `<span class="status-badge st-blue">${escapeHtml(note.sub_classification)}</span>` : ''}
+                    ${confidenceBadge(note.confidence)}
+                    ${statusBadge(note.status)}
+                </div>
+                <div class="note-title">${escapeHtml(note.title)}</div>
+                <div class="note-meta">
+                    <span>📅 ${formatTime(note.created_at)}</span>
+                    <span>📂 ${escapeHtml(note.source_category || '—')}</span>
+                    <span>⚡ ${escapeHtml(priority)}</span>
+                </div>
+                <div class="note-detail" id="detail-${escapeHtml(note.on_id)}" style="display:none;">
+                    <div class="detail-section">
+                        <div class="detail-label">Overview</div>
+                        <div class="detail-text">${escapeHtml(note.overview || 'No overview')}</div>
+                    </div>
+                    <div class="detail-grid">
+                        <div><span class="detail-label">Dates:</span> ${escapeHtml(dates)}</div>
+                        <div><span class="detail-label">Contacts:</span> ${escapeHtml(contacts)}</div>
+                        <div><span class="detail-label">Locations:</span> ${escapeHtml(locations)}</div>
+                        <div><span class="detail-label">Actions:</span> ${escapeHtml(verbs)}</div>
+                    </div>
+                    ${actions.length > 0 ? `
+                    <div class="detail-section">
+                        <div class="detail-label">Actions Taken</div>
+                        <ul class="action-list">${actions.map(a => `<li>${escapeHtml(JSON.stringify(a))}</li>`).join('')}</ul>
+                    </div>` : ''}
+                    <div class="detail-section">
+                        <div class="detail-label">Source Transcript</div>
+                        <code class="transcript-id">${escapeHtml(note.transcript_id)}</code>
+                    </div>
+                </div>
+            </div>`;
+        }).join('');
+
+        // Render shopping list
+        const shopContainer = document.getElementById('shopping-container');
+        const shopItems = data.shopping_items || [];
+        if (shopItems.length === 0) {
+            shopContainer.innerHTML = '<div class="empty-state">No shopping items detected.</div>';
+        } else {
+            shopContainer.innerHTML = shopItems.map(item => `
+                <div class="shop-item">
+                    <span class="shop-name">${escapeHtml(item.item_name)}</span>
+                    <span class="status-badge ${item.status === 'pending' ? 'st-yellow' : 'st-green'}">${escapeHtml(item.status)}</span>
+                    ${item.walmart_url ? `<a href="${escapeHtml(item.walmart_url)}" target="_blank" class="shop-link">🔗 Walmart</a>` : ''}
+                </div>
+            `).join('');
+        }
+    }
+
+    function toggleDetail(onId) {
+        const el = document.getElementById('detail-' + onId);
+        if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+    }
+
+    function updateConnectionStatus(connected) {
+        let indicator = document.getElementById('connection-indicator');
+        if (!indicator) {
+            indicator = document.createElement('span');
+            indicator.id = 'connection-indicator';
+            indicator.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:10px;';
+            const h1 = document.querySelector('h1');
+            if (h1) h1.appendChild(indicator);
+        }
+        indicator.style.background = connected ? '#44ff44' : '#ff4444';
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        fetchData();
+        pollTimer = setInterval(fetchData, POLL_INTERVAL);
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { clearInterval(pollTimer); }
+        else { fetchData(); pollTimer = setInterval(fetchData, POLL_INTERVAL); }
+    });
+    </script>
+    <style>
+    body { background: #0d1117; color: #c9d1d9; font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 20px; }
+    .header { background: #21262d; padding: 16px 24px; border-radius: 8px; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .header h1 { margin: 0; font-size: 1.5rem; color: #e6edf3; }
+    .header a { color: #58a6ff; text-decoration: none; font-size: 0.9rem; }
+    .timestamp { color: #8b949e; font-size: 0.85rem; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .stat-card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; text-align: center; }
+    .stat-card h3 { font-size: 1.8rem; margin: 0; color: #58a6ff; }
+    .stat-card p { margin: 4px 0 0 0; font-size: 0.8rem; color: #8b949e; }
+    .stat-card.pl h3 { color: #f85149; }
+    .stat-card.open h3 { color: #d29922; }
+    .stat-card.actioned h3 { color: #3fb950; }
+    .section { margin-bottom: 24px; }
+    .section h2 { font-size: 1.15rem; color: #e6edf3; border-bottom: 1px solid #30363d; padding-bottom: 8px; margin-bottom: 12px; }
+    .notes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(480px, 1fr)); gap: 16px; }
+    .note-card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; cursor: pointer; transition: border-color 0.15s; }
+    .note-card:hover { border-color: #58a6ff; }
+    .note-header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .note-id { font-weight: 600; color: #58a6ff; font-size: 0.9rem; }
+    .note-classification { font-weight: 600; font-size: 0.85rem; }
+    .note-title { font-size: 1.05rem; font-weight: 500; margin-bottom: 8px; overflow-wrap: break-word; }
+    .note-meta { display: flex; gap: 16px; font-size: 0.8rem; color: #8b949e; flex-wrap: wrap; }
+    .note-detail { margin-top: 12px; padding-top: 12px; border-top: 1px solid #30363d; }
+    .detail-section { margin-bottom: 12px; }
+    .detail-label { color: #8b949e; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
+    .detail-text { font-size: 0.9rem; color: #c9d1d9; }
+    .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.85rem; }
+    .detail-grid div { color: #c9d1d9; }
+    .action-list { margin: 4px 0; padding-left: 20px; font-size: 0.8rem; color: #8b949e; }
+    .transcript-id { font-family: monospace; font-size: 0.8rem; color: #8b949e; word-break: break-all; }
+    .status-badge { padding: 2px 8px; border-radius: 12px; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; }
+    .st-green { background: #238636; color: #fff; }
+    .st-yellow { background: #d29922; color: #000; }
+    .st-red { background: #da3633; color: #fff; }
+    .st-gray { background: #484f58; color: #fff; }
+    .st-blue { background: #1f6feb; color: #fff; }
+    .empty-state { color: #8b949e; padding: 24px; text-align: center; font-style: italic; }
+    .shop-item { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #161b22; border: 1px solid #30363d; border-radius: 6px; margin-bottom: 6px; }
+    .shop-name { flex: 1; font-size: 0.9rem; }
+    .shop-link { color: #58a6ff; text-decoration: none; font-size: 0.8rem; }
+    .proc-stats { display: flex; gap: 20px; font-size: 0.85rem; color: #8b949e; margin-bottom: 16px; }
+    .proc-stats span { color: #c9d1d9; }
+    @media (max-width: 768px) {
+        .notes-grid { grid-template-columns: 1fr; }
+        .detail-grid { grid-template-columns: 1fr; }
+    }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>📋 Omi Notes</h1>
+        <span class="timestamp">Loading...</span>
+        <a href="/" class="back-link">← Back to Dashboard</a>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-card"><h3 id="stat-total">—</h3><p>Total Notes</p></div>
+        <div class="stat-card open"><h3 id="stat-open">—</h3><p>Open</p></div>
+        <div class="stat-card actioned"><h3 id="stat-actioned">—</h3><p>Actioned</p></div>
+        <div class="stat-card pl"><h3 id="stat-pl">—</h3><p>Parking Lot</p></div>
+    </div>
+
+    <div class="section">
+        <h2>Processing Pipeline</h2>
+        <div class="proc-stats">
+            <div>Total Processed: <span id="proc-total">—</span></div>
+            <div>LLM Classified: <span id="proc-processed">—</span></div>
+            <div>Pre-filter Skipped: <span id="proc-skipped">—</span></div>
+            <div>Errors: <span id="proc-errors">—</span></div>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>Omi Notes</h2>
+        <div id="notes-container" class="notes-grid">
+            <div class="empty-state">Loading...</div>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2>Shopping List</h2>
+        <div id="shopping-container">
+            <div class="empty-state">Loading...</div>
+        </div>
+    </div>
+</body>
+</html>

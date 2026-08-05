@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Roadmap — Hermes Dashboard</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0d1117;
+            color: #c9d1d9;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            padding: 2rem;
+            min-height: 100vh;
+        }
+
+        /* ── Header ── */
+        .header {
+            display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid #30363d; padding-bottom: 1rem; margin-bottom: 2rem;
+        }
+        .header h1 { color: #58a6ff; font-size: 1.5rem; }
+        .header .subtitle { color: #8b949e; font-size: 0.85rem; margin-top: 0.3rem; }
+        .header-actions { display: flex; align-items: center; gap: 0.8rem; }
+        .header .timestamp { color: #484f58; font-size: 0.8rem; }
+        .back-link {
+            background: transparent; border: 1px solid #30363d; color: #8b949e;
+            padding: 0.4rem 1rem; border-radius: 6px; cursor: pointer;
+            text-decoration: none; font-size: 0.85rem;
+        }
+        .back-link:hover { border-color: #58a6ff; color: #58a6ff; }
+
+        /* ── Pages Dropdown ── */
+        .pages-dropdown { position: relative; display: inline-block; }
+        .pages-btn {
+            background: transparent; border: 1px solid #30363d; color: #8b949e;
+            padding: 0.4rem 1rem; border-radius: 6px; cursor: pointer;
+            text-decoration: none; font-size: 0.85rem; display: inline-flex; align-items: center; gap: 0.4rem;
+        }
+        .pages-btn:hover { border-color: #58a6ff; color: #58a6ff; }
+        .pages-dropdown-content {
+            display: none; position: absolute; right: 0; top: 100%; margin-top: 0.3rem;
+            background: #161b22; border: 1px solid #30363d; border-radius: 8px;
+            min-width: 240px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); z-index: 100; overflow: hidden;
+        }
+        .pages-dropdown:hover .pages-dropdown-content { display: block; }
+        .pages-dropdown-content a {
+            display: flex; align-items: center; gap: 0.6rem;
+            padding: 0.7rem 1rem; color: #c9d1d9; text-decoration: none; font-size: 0.85rem;
+            border-bottom: 1px solid #21262d; transition: background 0.15s;
+        }
+        .pages-dropdown-content a:last-child { border-bottom: none; }
+        .pages-dropdown-content a:hover { background: #1f6feb; color: #fff; }
+        .pages-dropdown-content .pages-icon { font-size: 1.1rem; }
+        .pages-dropdown-content .pages-label { font-weight: 600; }
+        .pages-dropdown-content .pages-desc { font-size: 0.75rem; color: #8b949e; }
+        .pages-dropdown-content a:hover .pages-desc { color: rgba(255,255,255,0.7); }
+
+        /* ── Summary Bar ── */
+        .summary-bar {
+            display: flex; gap: 1.5rem; flex-wrap: wrap;
+            background: #161b22; border: 1px solid #30363d;
+            border-radius: 8px; padding: 1rem 1.5rem; margin-bottom: 2rem;
+        }
+        .summary-stat { text-align: center; }
+        .summary-stat .num { font-size: 1.5rem; font-weight: 700; color: #58a6ff; }
+        .summary-stat .label { font-size: 0.8rem; color: #8b949e; margin-top: 0.2rem; }
+        .summary-stat .num.completed { color: #3fb950; }
+        .summary-stat .num.active { color: #d29922; }
+        .summary-stat .num.discontinued { color: #f85149; }
+
+        /* ── Section Headers ── */
+        .section-header {
+            display: flex; align-items: center; gap: 0.75rem;
+            margin: 1.5rem 0 1rem 0; padding-bottom: 0.5rem;
+            border-bottom: 1px solid #21262d;
+        }
+        .section-header h2 { color: #e6edf3; font-size: 1.1rem; font-weight: 600; }
+        .section-header .badge {
+            background: #1f6feb; color: #fff; font-size: 0.75rem; font-weight: 700;
+            padding: 0.15rem 0.6rem; border-radius: 12px;
+        }
+        .section-header .badge.completed { background: #238636; }
+        .section-header .badge.discontinued { background: #da3633; }
+        .section-header .badge.priority-badge { background: #d29922; }
+
+        /* ── Completed Projects Grid ── */
+        .completed-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 0.75rem;
+            margin-bottom: 2rem;
+            transition: border-color 0.2s, background 0.2s;
+            border: 2px solid transparent;
+            border-radius: 10px;
+            padding: 4px;
+            min-height: 80px;
+        }
+        .completed-grid.drag-over {
+            border-color: #3fb950;
+            background: #23863611;
+        }
+        .project-card {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 0.85rem;
+            transition: border-color 0.15s, transform 0.1s;
+            cursor: grab;
+        }
+        .project-card:hover {
+            border-color: #58a6ff;
+            transform: translateY(-1px);
+        }
+        .project-card .proj-name {
+            color: #e6edf3; font-weight: 600; font-size: 0.9rem;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .project-card .proj-id {
+            color: #484f58; font-size: 0.7rem; font-family: monospace; margin-top: 0.15rem;
+        }
+        .project-card .proj-desc {
+            color: #8b949e; font-size: 0.78rem; margin-top: 0.3rem;
+            display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+            overflow: hidden; line-height: 1.3; min-height: 2.1em;
+        }
+        .project-card .proj-footer {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-top: 0.4rem;
+        }
+        .project-card .proj-date {
+            color: #484f58; font-size: 0.7rem;
+        }
+        .project-card .epic-badge {
+            background: #1f6feb22; color: #58a6ff; font-size: 0.7rem; font-weight: 600;
+            padding: 0.1rem 0.5rem; border-radius: 8px; border: 1px solid #1f6feb44;
+        }
+        .project-card .pattern-tag {
+            display: inline-block;
+            background: #21262d; color: #8b949e;
+            font-size: 0.65rem; padding: 0.1rem 0.45rem;
+            border-radius: 4px; margin-top: 0.3rem;
+        }
+
+        .empty-state {
+            color: #484f58; text-align: center; padding: 2rem;
+            grid-column: 1 / -1; font-size: 0.9rem;
+        }
+
+        /* ── Priority Lanes ── */
+        .priority-lanes {
+            display: flex; flex-direction: column; gap: 1rem;
+            margin-bottom: 2rem;
+        }
+        .lane {
+            background: #161b22;
+            border: 2px dashed #21262d;
+            border-radius: 10px;
+            padding: 1rem;
+            transition: border-color 0.2s, background 0.2s;
+            min-height: 120px;
+        }
+        .lane.lane-p1 { border-color: #238636; }
+        .lane.lane-p1 .lane-header { color: #3fb950; }
+        .lane.lane-p2 { border-color: #d29922; }
+        .lane.lane-p2 .lane-header { color: #e3b341; }
+        .lane.lane-p3 { border-color: #1f6feb; }
+        .lane.lane-p3 .lane-header { color: #58a6ff; }
+        .lane.drag-hover {
+            border-color: #58a6ff;
+            background: #1f6feb11;
+        }
+        .lane-header {
+            font-weight: 600; font-size: 0.95rem;
+            margin-bottom: 0.5rem;
+            display: flex; align-items: center; gap: 0.6rem;
+        }
+        .lane-header .lane-count {
+            font-size: 0.75rem; font-weight: 400;
+            color: #8b949e; background: #21262d;
+            padding: 0.1rem 0.5rem; border-radius: 8px;
+        }
+        .lane-header .lane-desc {
+            font-size: 0.78rem; font-weight: 400; color: #8b949e;
+        }
+        .lane-placeholder {
+            color: #484f58; font-size: 0.85rem; font-style: italic;
+            text-align: center; padding: 1rem;
+        }
+        .lane-card {
+            background: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 0.6rem 0.8rem;
+            margin-bottom: 0.5rem;
+            display: flex; align-items: center; gap: 0.6rem;
+            cursor: grab;
+            transition: border-color 0.15s;
+        }
+        .lane-card:last-child { margin-bottom: 0; }
+        .lane-card:hover { border-color: #8b949e; }
+        .lane-card .lane-card-name {
+            font-size: 0.85rem; color: #c9d1d9; font-weight: 500;
+            flex: 1;
+        }
+        .lane-card .lane-card-id {
+            font-size: 0.7rem; color: #484f58; font-family: monospace;
+        }
+        .lane-card .lane-prio-badge {
+            background: #23863633; color: #3fb950; font-size: 0.65rem;
+            font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 8px;
+            border: 1px solid #23863655; white-space: nowrap;
+        }
+        .lane.lane-p2 .lane-card .lane-prio-badge { background: #d2992233; color: #e3b341; border-color: #d2992255; }
+        .lane.lane-p3 .lane-card .lane-prio-badge { background: #1f6feb33; color: #58a6ff; border-color: #1f6feb55; }
+
+        /* ── Drag-and-Drop States ── */
+        .roadmap-dragging {
+            opacity: 0.4 !important;
+        }
+        .roadmap-touch-clone {
+            border-radius: 8px;
+            transform: scale(1.05) rotate(1deg);
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+        }
+
+        /* ── Discontinued Zone ── */
+        .discontinued-zone {
+            background: #161b22;
+            border: 2px dashed #da3633;
+            border-radius: 10px;
+            padding: 1rem;
+            min-height: 80px;
+            margin-bottom: 2rem;
+            transition: border-color 0.2s, background 0.2s;
+        }
+        .discontinued-zone .lane-header { color: #f85149; }
+        .discontinued-zone.drag-hover {
+            border-color: #f85149;
+            background: #da363311;
+        }
+
+        .discontinued-item {
+            background: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 0.6rem 0.8rem;
+            margin-bottom: 0.4rem;
+            display: flex; align-items: center; gap: 0.6rem;
+            cursor: grab;
+            opacity: 0.55;
+            filter: grayscale(0.6);
+        }
+        .discontinued-item:last-child { margin-bottom: 0; }
+        .discontinued-item .disc-name {
+            font-size: 0.85rem; color: #8b949e; font-weight: 500; flex: 1;
+        }
+        .discontinued-item .disc-id {
+            font-size: 0.7rem; color: #484f58; font-family: monospace;
+        }
+        .discontinued-item .disc-badge {
+            background: #da363333; color: #f85149; font-size: 0.65rem;
+            font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 8px;
+            border: 1px solid #da363355; white-space: nowrap;
+        }
+
+        /* ── Connection Indicator ── */
+        .conn-indicator {
+            display: inline-flex; align-items: center; gap: 0.3rem;
+            font-size: 0.75rem; color: #484f58;
+        }
+        .conn-indicator .dot { width: 8px; height: 8px; border-radius: 50%; }
+        .conn-indicator .dot.live { background: #3fb950; }
+        .conn-indicator .dot.offline { background: #f85149; }
+
+        /* ── Responsive ── */
+        @media (max-width: 768px) {
+            body { padding: 1rem; }
+            .header { flex-direction: column; align-items: flex-start; gap: 0.5rem; }
+            .header-actions { width: 100%; justify-content: flex-start; flex-wrap: wrap; }
+            .completed-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+            .summary-bar { gap: 1rem; justify-content: space-around; }
+        }
+
+        /* ── Lane Management UI ── */
+        .overview-toggle-btn {
+            background: transparent; border: 1px solid #30363d; color: #8b949e;
+            padding: 0.35rem 0.8rem; border-radius: 6px; cursor: pointer;
+            font-size: 0.8rem; font-weight: 600; transition: all 0.15s;
+            margin-left: auto;
+        }
+        .overview-toggle-btn:hover { border-color: #58a6ff; color: #58a6ff; }
+        .overview-toggle-btn.active { background: #1f6feb22; border-color: #58a6ff; color: #58a6ff; }
+
+        .lane-delete-btn {
+            background: transparent; border: none; color: #484f58;
+            font-size: 1.1rem; cursor: pointer; padding: 0 4px;
+            margin-left: auto; line-height: 1; transition: color 0.15s;
+            border-radius: 4px;
+        }
+        .lane-delete-btn:hover { color: #f85149; background: #da363322; }
+
+        .lane-title-input, .lane-desc-input { font-family: inherit; }
+        .lane-title-input:focus, .lane-desc-input:focus { outline: none; }
+
+        .correlation-link { font-size: 0.85rem; cursor: default; flex-shrink: 0; margin-right: 0.2rem; }
+
+        .disc-toggle-btn {
+            background: transparent; border: 1px solid #30363d; color: #8b949e;
+            padding: 0.2rem 0.6rem; border-radius: 6px; cursor: pointer;
+            font-size: 0.75rem; transition: all 0.15s; margin-left: auto;
+        }
+        .disc-toggle-btn:hover { border-color: #f85149; color: #f85149; }
+
+        .add-lane-btn {
+            border: 2px dashed #30363d; border-radius: 10px; padding: 1rem;
+            display: flex; align-items: center; justify-content: center;
+            min-height: 60px; cursor: pointer; transition: all 0.2s;
+            color: #8b949e; font-size: 0.9rem; font-weight: 600;
+        }
+        .add-lane-btn:hover { border-color: #58a6ff; background: #1f6feb11; }
+
+        .lane-overview-row { padding: 0.5rem 0; line-height: 1.5; }
+    </style>
+</head>
+<body>
+
+    <!-- ── Header ── -->
+    <div class="header">
+        <div>
+            <h1>🗺️ Roadmap — Project Priorities</h1>
+            <div class="subtitle">Drag-and-drop project prioritization &amp; planning</div>
+        </div>
+        <div class="header-actions">
+            <span class="timestamp" id="timestamp">Loading…</span>
+            <span class="conn-indicator"><span class="dot" id="conn-dot"></span><span id="conn-text">connecting</span></span>
+            <div class="pages-dropdown">
+                <a href="#" class="pages-btn" onclick="event.preventDefault()">Pages ▾</a>
+                <div class="pages-dropdown-content">
+                    <a href="/"><span class="pages-icon">🌐</span><span><span class="pages-label">Dashboard</span><br><span class="pages-desc">Main overview page</span></span></a>
+                    <a href="/the-map"><span class="pages-icon">🗺️</span><span><span class="pages-label">The Map</span><br><span class="pages-desc">Radial project visualization</span></span></a>
+                    <a href="/pipeline"><span class="pages-icon">📋</span><span><span class="pages-label">Pipeline</span><br><span class="pages-desc">PMOrg projects &amp; epics</span></span></a>
+                    <a href="/parking_lot"><span class="pages-icon">🅿️</span><span><span class="pages-label">Parking Lot</span><br><span class="pages-desc">Ideas &amp; submissions</span></span></a>
+                    <a href="/roadmap"><span class="pages-icon">🗺️</span><span><span class="pages-label">Roadmap</span><br><span class="pages-desc">Project priorities &amp; planning</span></span></a>
+                    <a href="/model-metrics"><span class="pages-icon">🧠</span><span><span class="pages-label">Model Metrics</span><br><span class="pages-desc">Per-model usage &amp; recommendations</span></span></a>
+                    <a href="/project_actions"><span class="pages-icon">📌</span><span><span class="pages-label">Project Actions</span><br><span class="pages-desc">Pending approvals &amp; decisions</span></span></a>
+                </div>
+            </div>
+            <a href="/" class="back-link">← Dashboard</a>
+        </div>
+    </div>
+
+    <!-- ── Summary Bar ── -->
+    <div class="summary-bar">
+        <div class="summary-stat">
+            <div class="num completed" id="summary-completed">0</div>
+            <div class="label">Completed Projects</div>
+        </div>
+        <div class="summary-stat">
+            <div class="num active" id="summary-p1">0</div>
+            <div class="label">Priority 1 (Now)</div>
+        </div>
+        <div class="summary-stat">
+            <div class="num" id="summary-p2">0</div>
+            <div class="label">Priority 2 (Next)</div>
+        </div>
+        <div class="summary-stat">
+            <div class="num" id="summary-p3">0</div>
+            <div class="label">Priority 3 (Later)</div>
+        </div>
+        <div class="summary-stat">
+            <div class="num discontinued" id="summary-discontinued">0</div>
+            <div class="label">Discontinued</div>
+        </div>
+    </div>
+
+    <!-- ════════════════════════════════════════════════════════════════ -->
+    <!-- SECTION 1: Completed Projects (TOP)                            -->
+    <!-- ════════════════════════════════════════════════════════════════ -->
+    <div class="section-header">
+        <h2>✅ Completed Projects</h2>
+        <span class="badge completed" id="completed-count">0</span>
+    </div>
+    <div class="completed-grid" id="completed-grid" data-zone="completed">
+        <div class="empty-state">Loading completed projects…</div>
+    </div>
+
+    <!-- ════════════════════════════════════════════════════════════════ -->
+    <!-- SECTION 2: Priority Lanes (MIDDLE)                             -->
+    <!-- ════════════════════════════════════════════════════════════════ -->
+    <div class="section-header">
+        <h2>🎯 Priority Lanes</h2>
+        <span class="badge priority-badge" id="priority-total">0</span>
+    </div>
+    <div class="priority-lanes" id="priority-lanes">
+        <div class="lane-placeholder" style="grid-column:1/-1;color:#484f58;text-align:center;padding:2rem;">Loading priority lanes…</div>
+    </div>
+
+    <!-- ════════════════════════════════════════════════════════════════ -->
+    <!-- SECTION 3: Discontinued (BOTTOM)                               -->
+    <!-- ════════════════════════════════════════════════════════════════ -->
+    <div class="section-header">
+        <h2>🚫 Discontinued</h2>
+        <span class="badge discontinued" id="discontinued-count">0</span>
+    </div>
+    <div class="discontinued-zone" id="discontinued-zone" data-zone="discontinued">
+        <div class="lane-header">
+            🗑️ Discontinued — no further development
+            <span class="lane-count" id="discontinued-items-count">0 items</span>
+        </div>
+        <div class="lane-placeholder" id="disc-empty">No discontinued projects</div>
+        <div id="disc-items"></div>
+    </div>
+
+    <script>
+    // ── Data Fetching ─────────────────────────────────────────────────
+    const POLL_INTERVAL = 30000;
+    let pollTimer = null;
+
+    // ── Store roadmap data globally for cross-module access ──
+    window.__roadmapData = null;
+
+    async function fetchRoadmap() {
+        try {
+            const r = await fetch('/api/roadmap', { credentials: 'same-origin' });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const data = await r.json();
+            window.__roadmapData = data;
+            renderRoadmap(data);
+            updateConnStatus(true);
+        } catch (err) {
+            console.error('Roadmap fetch failed:', err);
+            updateConnStatus(false);
+        }
+    }
+
+    function updateConnStatus(live) {
+        const dot = document.getElementById('conn-dot');
+        const text = document.getElementById('conn-text');
+        if (!dot || !text) return;
+        dot.className = 'dot ' + (live ? 'live' : 'offline');
+        text.textContent = live ? 'live' : 'offline';
+    }
+
+    // ── Rendering ─────────────────────────────────────────────────────
+    function renderRoadmap(data) {
+        if (!data) return;
+
+        const completedProjects = data.completed_projects || [];
+        const priorities = data.priorities || [];
+        const discontinued = data.discontinued || [];
+        const generatedAt = data.generated_at || '';
+
+        // Timestamp
+        const tsEl = document.getElementById('timestamp');
+        if (tsEl) {
+            const d = new Date(generatedAt);
+            tsEl.textContent = 'Updated: ' + (isNaN(d.getTime()) ? generatedAt : d.toLocaleString());
+        }
+
+        // Summary bar
+        document.getElementById('summary-completed').textContent = completedProjects.length;
+        document.getElementById('summary-discontinued').textContent = discontinued.length;
+
+        // Calculate lane counts dynamically from all priorities
+        let totalPrioCount = 0;
+        priorities.forEach(p => { totalPrioCount += (p.project_ids || []).length; });
+        const p1Count = (priorities.find(p => p.id === 'p1')?.project_ids || []).length;
+        const p2Count = (priorities.find(p => p.id === 'p2')?.project_ids || []).length;
+        const p3Count = (priorities.find(p => p.id === 'p3')?.project_ids || []).length;
+        document.getElementById('summary-p1').textContent = p1Count;
+        document.getElementById('summary-p2').textContent = p2Count;
+        document.getElementById('summary-p3').textContent = p3Count;
+
+        // Section headers
+        document.getElementById('completed-count').textContent = completedProjects.length;
+        document.getElementById('discontinued-count').textContent = discontinued.length;
+        document.getElementById('priority-total').textContent = p1Count + p2Count + p3Count;
+
+        // ── Section 1: Completed Projects Grid ──
+        renderCompletedProjects(completedProjects);
+
+        // ── Section 2: Priority Lanes ──
+        renderPriorityLanes(priorities, completedProjects);
+
+        // ── Section 3: Discontinued ──
+        renderDiscontinued(discontinued);
+    }
+
+    function renderCompletedProjects(projects) {
+        const grid = document.getElementById('completed-grid');
+        if (!grid) return;
+
+        if (!projects || projects.length === 0) {
+            grid.innerHTML = '<div class="empty-state">No completed projects yet</div>';
+            return;
+        }
+
+        grid.innerHTML = projects.map(p => {
+            const desc = (p.description || '').substring(0, 120);
+            const date = p.completed_date ? new Date(p.completed_date).toLocaleDateString() : '';
+            const epics = p.epic_count || 0;
+            const ptype = p.pattern_type || '';
+            return `
+                <div class="project-card" draggable="true" data-id="${escapeHtml(p.project_id)}">
+                    <div class="proj-name" title="${escapeHtml(p.project_name)}">${escapeHtml(p.project_name)}</div>
+                    <div class="proj-id">${escapeHtml(p.project_id)}</div>
+                    <div class="proj-desc" title="${escapeHtml(desc)}">${escapeHtml(desc) || '—'}</div>
+                    <div class="proj-footer">
+                        <span class="proj-date">${date || '—'}</span>
+                        ${epics > 0 ? `<span class="epic-badge">${epics} epic${epics !== 1 ? 's' : ''}</span>` : ''}
+                    </div>
+                    ${ptype && ptype !== 'unknown' ? `<span class="pattern-tag">${escapeHtml(ptype)}</span>` : ''}
+                </div>
+            `;
+        }).join('');
+    }
+
+    function renderPriorityLanes(priorities, allProjects) {
+        // Rendering now handled by roadmap_lanes.js for full lane management support.
+        // This stub exists to prevent errors when called from renderRoadmap.
+        const totalPrio = priorities.reduce((sum, p) => sum + ((p.project_ids || []).length), 0);
+        document.getElementById('priority-total').textContent = totalPrio;
+    }
+
+    function renderDiscontinued(items) {
+        const discItems = document.getElementById('disc-items');
+        const discEmpty = document.getElementById('disc-empty');
+        const countEl = document.getElementById('discontinued-items-count');
+
+        if (!discItems) return;
+
+        if (countEl) countEl.textContent = items.length + ' item' + (items.length !== 1 ? 's' : '');
+
+        if (!items || items.length === 0) {
+            discItems.innerHTML = '';
+            if (discEmpty) discEmpty.style.display = 'block';
+            return;
+        }
+
+        if (discEmpty) discEmpty.style.display = 'none';
+
+        discItems.innerHTML = items.map(item => {
+            const name = item.project_name || item.name || item.id || 'Unknown';
+            const id = item.project_id || item.id || '';
+            return `
+                <div class="discontinued-item" draggable="true" data-id="${escapeHtml(id)}">
+                    <span class="disc-name">${escapeHtml(name)}</span>
+                    <span class="disc-badge">Discontinued</span>
+                    <span class="disc-id">${escapeHtml(id)}</span>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function escapeHtml(str) {
+        if (!str) return '';
+        const div = document.createElement('div');
+        div.textContent = str;
+        return div.innerHTML;
+    }
+
+    // ── Polling ──────────────────────────────────────────────────────
+    function startPolling() {
+        fetchRoadmap();
+        pollTimer = setInterval(fetchRoadmap, POLL_INTERVAL);
+    }
+    function stopPolling() {
+        if (pollTimer) clearInterval(pollTimer);
+    }
+
+    document.addEventListener('DOMContentLoaded', startPolling);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopPolling();
+        else startPolling();
+    });
+    </script>
+    <script src="/roadmap_dragdrop.js"></script>
+    <script src="/roadmap_lanes.js"></script>
+</body>
+</html>

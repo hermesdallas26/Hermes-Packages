@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dependency Analysis - AIOps Dashboard</title>
+    <script>
+    const POLL_INTERVAL = 30000;
+    let pollTimer = null;
+
+    async function fetchData() {
+        try {
+            const response = await fetch('/api/fanin');
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            updatePage(data);
+            updateConnectionStatus(true);
+        } catch (err) {
+            console.error('Fetch failed:', err);
+            updateConnectionStatus(false);
+        }
+    }
+
+    function escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
+    function formatTime(iso) {
+        if (!iso) return '—';
+        try {
+            const d = new Date(iso);
+            return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        } catch { return iso; }
+    }
+
+    function severityBadge(severity, label) {
+        const colors = {
+            'CRITICAL': '#dc3545',
+            'HIGH': '#fd7e14',
+            'MEDIUM': '#ffc107',
+            'LOW': '#6c757d',
+            'INFO': '#17a2b8'
+        };
+        const bg = colors[severity] || '#6c757d';
+        return `<span class="sev-badge" style="background:${bg};color:${severity === 'MEDIUM' ? '#000' : '#fff'}">${escapeHtml(label || severity)}</span>`;
+    }
+
+    function priorityBadge(priority) {
+        const colors = {
+            'P1': '#dc3545',
+            'P2': '#fd7e14',
+            'P3': '#ffc107',
+            'P4': '#17a2b8'
+        };
+        const bg = colors[priority] || '#6c757d';
+        return `<span class="pri-badge" style="background:${bg};color:${priority === 'P3' ? '#000' : '#fff'}">${escapeHtml(priority)}</span>`;
+    }
+
+    function updatePage(data) {
+        if (data.error) {
+            document.querySelector('.timestamp').textContent = '⚠ Error: ' + data.error;
+            return;
+        }
+
+        const summary = data.summary || {};
+        document.getElementById('stat-total-repos').textContent = summary.total_repos || 0;
+        document.getElementById('stat-total-findings').textContent = summary.total_findings || 0;
+        document.getElementById('stat-actionable').textContent = summary.actionable_findings || 0;
+        document.getElementById('stat-park-subs').textContent = summary.park_subs_generated || 0;
+        document.querySelector('.timestamp').textContent = 'Updated: ' + formatTime(data.generated_at);
+        document.getElementById('bridge-time').textContent = 'Bridge: ' + formatTime(data.bridge_generated_at);
+
+        // Render severity distribution
+        const sevDist = summary.severity_distribution || {};
+        const sevEl = document.getElementById('severity-dist');
+        sevEl.innerHTML = '';
+        for (const [sev, count] of Object.entries(sevDist)) {
+            sevEl.innerHTML += `<div class="dist-item">${severityBadge(sev, sev)} <span class="dist-count">${count}</span></div>`;
+        }
+
+        // Render pillar distribution
+        const pillarDist = summary.pillar_distribution || {};
+        const pillarEl = document.getElementById('pillar-dist');
+        pillarEl.innerHTML = '';
+        for (const [pillar, count] of Object.entries(pillarDist)) {
+            pillarEl.innerHTML += `<div class="pillar-bar"><span class="pillar-name">${escapeHtml(pillar)}</span><div class="bar-track"><div class="bar-fill" style="width:${(count / Math.max(summary.total_findings, 1) * 100)}%"></div></div><span class="pillar-count">${count}</span></div>`;
+        }
+
+        // Render top impacted repos
+        const repos = summary.top_impacted_repos || [];
+        const repoEl = document.getElementById('top-repos');
+        repoEl.innerHTML = repos.map(r => `<div class="repo-item"><span class="repo-name">${escapeHtml(r.repo)}</span><span class="repo-count">${r.count} findings</span></div>`).join('');
+
+        // Render pillars with scores
+        const pillars = data.pillars || [];
+        const pillarGrid = document.getElementById('pillar-grid');
+        pillarGrid.innerHTML = pillars.map(p => {
+            const sevBreakdown = p.severity_breakdown || {};
+            const sevHtml = Object.entries(sevBreakdown).map(([s, c]) => severityBadge(s, `${s}: ${c}`)).join(' ');
+            const topHtml = (p.top_findings || []).map(f => `
+                <div class="top-finding">
+                    <div class="tf-header">
+                        ${severityBadge(f.severity)}
+                        ${priorityBadge(f.priority)}
+                        <span class="tf-repo">${escapeHtml(f.repo)}</span>
+                    </div>
+                    <div class="tf-title">${escapeHtml(f.title)}</div>
+                    <div class="tf-desc">${escapeHtml(f.description || '').substring(0, 120)}${(f.description || '').length > 120 ? '...' : ''}</div>
+                </div>
+            `).join('');
+
+            return `
+            <div class="pillar-card" style="border-left: 4px solid ${p.color || '#007bff'};">
+                <div class="pillar-header">
+                    <span class="pillar-title">${escapeHtml(p.name)}</span>
+                    <span class="pillar-finding-count">${p.count} findings</span>
+                </div>
+                <div class="pillar-sev">${sevHtml}</div>
+                <div class="pillar-summary">${escapeHtml(p.summary || '').substring(0, 200)}</div>
+                <div class="pillar-top">
+                    <div class="top-label">Top Findings</div>
+                    ${topHtml || '<div class="tf-empty">No findings</div>'}
+                </div>
+            </div>`;
+        }).join('');
+
+        // Render cross-project links
+        const cpl = data.cross_project_links || {};
+        renderCrossLinks(cpl);
+
+        // Render findings feed
+        const feed = data.findings_feed || [];
+        renderFindingsFeed(feed);
+    }
+
+    function renderCrossLinks(cpl) {
+        // File overlaps
+        const fo = cpl.file_overlaps || {};
+        const foStats = fo.stats || {};
+        document.getElementById('fo-total-files').textContent = foStats.total_files_scanned || 0;
+        document.getElementById('fo-unique-hashes').textContent = foStats.unique_hashes || 0;
+        document.getElementById('fo-dup-groups').textContent = foStats.cross_repo_duplicate_groups || 0;
+        document.getElementById('fo-name-overlaps').textContent = foStats.cross_repo_name_overlaps || 0;
+
+        const exactDups = fo.exact_duplicates || [];
+        const dupEl = document.getElementById('exact-dups');
+        dupEl.innerHTML = exactDups.slice(0, 10).map(d => `
+            <div class="link-card">
+                <div class="link-title">📄 ${escapeHtml(d.hash)}</div>
+                <div class="link-repos">${d.repos.map(r => `<span class="link-repo-tag">${escapeHtml(r)}</span>`).join('')}</div>
+                <div class="link-meta">${d.repo_count} repos · ${d.files.length} files</div>
+            </div>
+        `).join('') || '<div class="empty-state">No exact duplicates</div>';
+
+        const nameOverlaps = fo.name_overlaps || [];
+        const nameEl = document.getElementById('name-overlaps');
+        nameEl.innerHTML = nameOverlaps.slice(0, 10).map(d => `
+            <div class="link-card">
+                <div class="link-title">📁 ${escapeHtml(d.name)}</div>
+                <div class="link-repos">${d.repos.map(r => `<span class="link-repo-tag">${escapeHtml(r)}</span>`).join('')}</div>
+                <div class="link-meta">${d.repo_count} repos</div>
+            </div>
+        `).join('') || '<div class="empty-state">No name overlaps</div>';
+
+        // Shared dependencies
+        const sd = cpl.shared_dependencies || {};
+        document.getElementById('sd-total').textContent = (sd.stats || {}).total_unique_deps || 0;
+        document.getElementById('sd-shared').textContent = (sd.stats || {}).shared_across_repos || 0;
+        const sdItems = sd.items || [];
+        const sdEl = document.getElementById('shared-deps');
+        sdEl.innerHTML = sdItems.map(d => `
+            <div class="link-card">
+                <div class="link-title">📦 ${escapeHtml(d.dependency)}</div>
+                <div class="link-repos">${d.repos.map(r => `<span class="link-repo-tag">${escapeHtml(r)}</span>`).join('')}</div>
+                <div class="link-meta">${d.repo_count} repos</div>
+            </div>
+        `).join('') || '<div class="empty-state">No shared dependencies</div>';
+
+        // Shared infrastructure
+        const si = cpl.shared_infrastructure || {};
+        document.getElementById('si-total').textContent = (si.stats || {}).total_infra_patterns_found || 0;
+        document.getElementById('si-shared').textContent = (si.stats || {}).shared_across_repos || 0;
+        const siItems = si.items || [];
+        const siEl = document.getElementById('shared-infra');
+        siEl.innerHTML = siItems.map(d => `
+            <div class="link-card">
+                <div class="link-title">🖥 ${escapeHtml(d.infrastructure)}</div>
+                <div class="link-repos">${d.repos.map(r => `<span class="link-repo-tag">${escapeHtml(r)}</span>`).join('')}</div>
+                <div class="link-meta">${d.repo_count} repos</div>
+            </div>
+        `).join('') || '<div class="empty-state">No shared infrastructure</div>';
+
+        // Shared imports
+        const sim = cpl.shared_imports || {};
+        document.getElementById('sim-total').textContent = (sim.stats || {}).total_unique_imports || 0;
+        document.getElementById('sim-shared').textContent = (sim.stats || {}).shared_across_repos || 0;
+        const simItems = sim.items || [];
+        const simEl = document.getElementById('shared-imports');
+        simEl.innerHTML = simItems.slice(0, 10).map(d => `
+            <div class="link-card">
+                <div class="link-title">📥 ${escapeHtml(d.import)}</div>
+                <div class="link-repos">${d.repos.map(r => `<span class="link-repo-tag">${escapeHtml(r)}</span>`).join('')}</div>
+                <div class="link-meta">${d.repo_count} repos</div>
+            </div>
+        `).join('') || '<div class="empty-state">No shared imports</div>';
+    }
+
+    function renderFindingsFeed(feed) {
+        const container = document.getElementById('findings-feed');
+        const filterEl = document.getElementById('severity-filter');
+        const filter = filterEl ? filterEl.value : 'all';
+
+        const filtered = filter === 'all' ? feed : feed.filter(f => f.severity === filter);
+
+        if (filtered.length === 0) {
+            container.innerHTML = '<div class="empty-state">No findings match the current filter.</div>';
+            return;
+        }
+
+        container.innerHTML = filtered.map(f => `
+            <div class="finding-item">
+                <div class="finding-header">
+                    ${severityBadge(f.severity)}
+                    ${priorityBadge(f.priority)}
+                    <span class="finding-pillar">${escapeHtml(f.pillar)}</span>
+                    <span class="finding-repo">${escapeHtml(f.repo)}</span>
+                    ${f.actionable ? '<span class="actionable-badge">Actionable</span>' : ''}
+                </div>
+                <div class="finding-title">${escapeHtml(f.title)}</div>
+                <div class="finding-desc">${escapeHtml(f.description || '')}</div>
+                <div class="finding-meta">
+                    ${f.category ? `<span class="finding-tag">${escapeHtml(f.category)}</span>` : ''}
+                    ${f.file ? `<span class="finding-tag">📁 ${escapeHtml(f.file)}${f.line ? ':' + f.line : ''}</span>` : ''}
+                </div>
+            </div>
+        `).join('');
+    }
+
+    function updateConnectionStatus(connected) {
+        let indicator = document.getElementById('connection-indicator');
+        if (!indicator) {
+            indicator = document.createElement('span');
+            indicator.id = 'connection-indicator';
+            indicator.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:10px;';
+            const h1 = document.querySelector('h1');
+            if (h1) h1.appendChild(indicator);
+        }
+        indicator.style.background = connected ? '#44ff44' : '#ff4444';
+    }
+
+    function applyFilter() {
+        const feed = window._lastFeed || [];
+        renderFindingsFeed(feed);
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        fetchData();
+        pollTimer = setInterval(fetchData, POLL_INTERVAL);
+        document.getElementById('severity-filter').addEventListener('change', () => {
+            const feed = window._lastFeed || [];
+            renderFindingsFeed(feed);
+        });
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) { clearInterval(pollTimer); }
+        else { fetchData(); pollTimer = setInterval(fetchData, POLL_INTERVAL); }
+    });
+    </script>
+    <style>
+    body { background: #0d1117; color: #c9d1d9; font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 20px; }
+    .header { background: #21262d; padding: 16px 24px; border-radius: 8px; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .header h1 { margin: 0; font-size: 1.5rem; color: #e6edf3; }
+    .header a { color: #58a6ff; text-decoration: none; font-size: 0.9rem; }
+    .timestamp { color: #8b949e; font-size: 0.85rem; }
+    .bridge-time { color: #8b949e; font-size: 0.8rem; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .stat-card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; text-align: center; }
+    .stat-card h3 { font-size: 1.8rem; margin: 0; color: #58a6ff; }
+    .stat-card p { margin: 4px 0 0 0; font-size: 0.8rem; color: #8b949e; }
+    .section { margin-bottom: 24px; }
+    .section h2 { font-size: 1.15rem; color: #e6edf3; border-bottom: 1px solid #30363d; padding-bottom: 8px; margin-bottom: 12px; }
+    .section-sub { font-size: 1rem; color: #e6edf3; margin: 16px 0 8px 0; }
+
+    /* Severity badges */
+    .sev-badge, .pri-badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; }
+
+    /* Distribution */
+    .dist-item { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .dist-count { font-weight: 600; color: #e6edf3; }
+
+    /* Pillar bars */
+    .pillar-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+    .pillar-name { flex: 0 0 160px; font-size: 0.85rem; color: #c9d1d9; }
+    .bar-track { flex: 1; height: 12px; background: #21262d; border-radius: 6px; overflow: hidden; }
+    .bar-fill { height: 100%; background: #58a6ff; border-radius: 6px; transition: width 0.3s; }
+    .pillar-count { flex: 0 0 40px; text-align: right; font-weight: 600; font-size: 0.85rem; color: #e6edf3; }
+
+    /* Top repos */
+    .repo-item { display: flex; justify-content: space-between; padding: 4px 0; font-size: 0.85rem; }
+    .repo-name { color: #c9d1d9; }
+    .repo-count { color: #8b949e; }
+
+    /* Pillar grid */
+    .pillar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(480px, 1fr)); gap: 16px; }
+    .pillar-card { background: #161b22; border: 1px solid #30363d; border-left-width: 4px !important; border-radius: 8px; padding: 16px; }
+    .pillar-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .pillar-title { font-size: 1rem; font-weight: 600; color: #e6edf3; }
+    .pillar-finding-count { font-size: 0.8rem; color: #8b949e; }
+    .pillar-sev { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+    .pillar-summary { font-size: 0.8rem; color: #8b949e; margin-bottom: 12px; line-height: 1.4; }
+    .pillar-top { border-top: 1px solid #30363d; padding-top: 8px; }
+    .top-label { font-size: 0.75rem; text-transform: uppercase; color: #8b949e; letter-spacing: 0.5px; margin-bottom: 6px; }
+    .top-finding { background: #21262d; border-radius: 6px; padding: 8px; margin-bottom: 6px; }
+    .tf-header { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+    .tf-repo { font-size: 0.75rem; color: #8b949e; }
+    .tf-title { font-size: 0.85rem; font-weight: 500; color: #c9d1d9; margin-bottom: 2px; }
+    .tf-desc { font-size: 0.75rem; color: #8b949e; }
+    .tf-empty { color: #8b949e; font-style: italic; font-size: 0.8rem; }
+
+    /* Cross-project links */
+    .links-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 16px; }
+    .link-section { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; }
+    .link-section h3 { font-size: 0.95rem; color: #e6edf3; margin: 0 0 8px 0; }
+    .link-card { background: #21262d; border-radius: 6px; padding: 10px; margin-bottom: 6px; }
+    .link-title { font-size: 0.85rem; font-weight: 500; color: #c9d1d9; margin-bottom: 4px; word-break: break-all; }
+    .link-repos { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 4px; }
+    .link-repo-tag { background: #1f6feb33; color: #58a6ff; font-size: 0.7rem; padding: 1px 6px; border-radius: 4px; }
+    .link-meta { font-size: 0.75rem; color: #8b949e; }
+    .link-stats { display: flex; gap: 16px; font-size: 0.8rem; color: #8b949e; margin-bottom: 12px; }
+    .link-stats span { color: #c9d1d9; font-weight: 600; }
+
+    /* Findings feed */
+    .feed-controls { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .feed-controls select { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 6px; padding: 6px 12px; font-size: 0.85rem; }
+    .feed-controls label { font-size: 0.85rem; color: #8b949e; }
+    .finding-item { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 14px; margin-bottom: 8px; }
+    .finding-header { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+    .finding-pillar { font-size: 0.75rem; color: #8b949e; }
+    .finding-repo { font-size: 0.75rem; color: #58a6ff; }
+    .finding-title { font-size: 0.95rem; font-weight: 500; color: #c9d1d9; margin-bottom: 4px; }
+    .finding-desc { font-size: 0.8rem; color: #8b949e; margin-bottom: 6px; line-height: 1.4; }
+    .finding-meta { display: flex; gap: 6px; flex-wrap: wrap; }
+    .finding-tag { background: #21262d; color: #8b949e; font-size: 0.7rem; padding: 2px 8px; border-radius: 4px; }
+    .actionable-badge { background: #23863633; color: #3fb950; font-size: 0.7rem; padding: 2px 8px; border-radius: 4px; font-weight: 600; text-transform: uppercase; }
+    .empty-state { color: #8b949e; padding: 24px; text-align: center; font-style: italic; }
+
+    @media (max-width: 768px) {
+        .pillar-grid { grid-template-columns: 1fr; }
+        .links-grid { grid-template-columns: 1fr; }
+        .stats-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🔗 Dependency Analysis</h1>
+        <div>
+            <span class="timestamp">Loading...</span>
+            <span class="bridge-time" id="bridge-time"></span>
+        </div>
+        <a href="/" class="back-link">← Back to Dashboard</a>
+    </div>
+
+    <!-- Summary Stats -->
+    <div class="stats-grid">
+        <div class="stat-card"><h3 id="stat-total-repos">—</h3><p>Repos Scanned</p></div>
+        <div class="stat-card"><h3 id="stat-total-findings">—</h3><p>Total Findings</p></div>
+        <div class="stat-card"><h3 id="stat-actionable">—</h3><p>Actionable</p></div>
+        <div class="stat-card"><h3 id="stat-park-subs">—</h3><p>Park Subs</p></div>
+    </div>
+
+    <!-- Severity & Priority Distribution -->
+    <div class="section">
+        <h2>📊 Distribution</h2>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+            <div class="link-section">
+                <h3>By Severity</h3>
+                <div id="severity-dist"></div>
+            </div>
+            <div class="link-section">
+                <h3>By Pillar</h3>
+                <div id="pillar-dist"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Top Impacted Repos -->
+    <div class="section">
+        <h2>📂 Top Impacted Repos</h2>
+        <div id="top-repos" class="link-section"></div>
+    </div>
+
+    <!-- Well-Architected Pillar Scores -->
+    <div class="section">
+        <h2>🏛 Well-Architected Pillar Scores</h2>
+        <div id="pillar-grid" class="pillar-grid"></div>
+    </div>
+
+    <!-- Cross-Project Linkage -->
+    <div class="section">
+        <h2>🔗 Cross-Project Linkage</h2>
+
+        <div class="section-sub">File Overlaps</div>
+        <div class="link-stats">
+            <div>Files Scanned: <span id="fo-total-files">—</span></div>
+            <div>Unique Hashes: <span id="fo-unique-hashes">—</span></div>
+            <div>Duplicate Groups: <span id="fo-dup-groups">—</span></div>
+            <div>Name Overlaps: <span id="fo-name-overlaps">—</span></div>
+        </div>
+        <div class="links-grid">
+            <div class="link-section">
+                <h3>Exact Duplicates</h3>
+                <div id="exact-dups"></div>
+            </div>
+            <div class="link-section">
+                <h3>Name Overlaps</h3>
+                <div id="name-overlaps"></div>
+            </div>
+        </div>
+
+        <div class="section-sub">Shared Dependencies</div>
+        <div class="link-stats">
+            <div>Unique Dependencies: <span id="sd-total">—</span></div>
+            <div>Shared Across Repos: <span id="sd-shared">—</span></div>
+        </div>
+        <div id="shared-deps" class="links-grid"></div>
+
+        <div class="section-sub">Shared Infrastructure</div>
+        <div class="link-stats">
+            <div>Infra Patterns: <span id="si-total">—</span></div>
+            <div>Shared Across Repos: <span id="si-shared">—</span></div>
+        </div>
+        <div id="shared-infra" class="links-grid"></div>
+
+        <div class="section-sub">Shared Imports</div>
+        <div class="link-stats">
+            <div>Unique Imports: <span id="sim-total">—</span></div>
+            <div>Shared Across Repos: <span id="sim-shared">—</span></div>
+        </div>
+        <div id="shared-imports" class="links-grid"></div>
+    </div>
+
+    <!-- Findings Feed -->
+    <div class="section">
+        <h2>📋 Findings Feed</h2>
+        <div class="feed-controls">
+            <label>Filter by severity:</label>
+            <select id="severity-filter">
+                <option value="all">All</option>
+                <option value="CRITICAL">Critical</option>
+                <option value="HIGH">High</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="LOW">Low</option>
+            </select>
+            <span style="color:#8b949e;font-size:0.8rem;"><span id="feed-count">0</span> findings</span>
+        </div>
+        <div id="findings-feed"></div>
+    </div>
+</body>
+</html>

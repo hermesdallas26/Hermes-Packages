@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>DevOrg Dashboard</title>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 20px; background: #1a1a2e; color: #eee; }
+        .header { border-bottom: 2px solid #16213e; padding-bottom: 10px; margin-bottom: 20px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+        .card { background: #16213e; padding: 15px; border-radius: 8px; }
+        .metric { font-size: 2em; color: #0f3460; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 8px; text-align: left; border-bottom: 1px solid #0f3460; }
+        th { color: #e94560; }
+        .status-completed { color: #4ecca3; }
+        .status-pending { color: #f4d03f; }
+        .timeline { margin-top: 20px; }
+        .handoff { display: flex; align-items: center; margin: 5px 0; }
+        .agent { background: #0f3460; padding: 4px 8px; border-radius: 4px; font-size: 0.9em; }
+        .arrow { margin: 0 10px; color: #e94560; }
+        .duration { color: #888; font-size: 0.85em; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🔧 DevOrg Dashboard</h1>
+        <p>Real-time project tracking and agent handoff metrics</p>
+    </div>
+    
+    <div class="grid">
+        <div class="card">
+            <h3>Active Projects</h3>
+            <div class="metric" id="active-projects">3</div>
+            <p>Currently in progress</p>
+        </div>
+        <div class="card">
+            <h3>Completed Today</h3>
+            <div class="metric" id="completed-today">12</div>
+            <p>Tasks finished</p>
+        </div>
+        <div class="card">
+            <h3>Avg Handoff Time</h3>
+            <div class="metric" id="avg-handoff">4m</div>
+            <p>Agent-to-agent</p>
+        </div>
+        <div class="card">
+            <h3>Success Rate</h3>
+            <div class="metric" id="success-rate">94%</div>
+            <p>Passing builds</p>
+        </div>
+    </div>
+    
+    <div class="card" style="margin-top: 20px;">
+        <h3>📋 Recent Projects</h3>
+        <table id="projects-table">
+            <thead>
+                <tr><th>Project</th><th>Status</th><th>Agents</th><th>Duration</th><th>Impact</th></tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    
+    <div class="card timeline">
+        <h3>🔄 Latest Handoff Chain</h3>
+        <div id="handoff-chain"></div>
+    </div>
+    
+    <script>
+        // Sample data - replace with API calls
+        const projects = [
+            {name: "json2csv-live", status: "completed", agents: "DEV-REQ → DEV-IMP-BE → DEV-QA", duration: "16m", impact: "CLI tool deployed"},
+            {name: "ci-cd-pipeline", status: "completed", agents: "DEV-IMP-OPS", duration: "2h", impact: "Automated testing"},
+            {name: "dashboard", status: "in_progress", agents: "DEV-IMP-FE → DEV-QA", duration: "45m", impact: "Observability"}
+        ];
+        
+        const tbody = document.querySelector('#projects-table tbody');
+        projects.forEach(p => {
+            const statusClass = p.status === 'completed' ? 'status-completed' : 'status-pending';
+            tbody.innerHTML += `<tr>
+                <td>${p.name}</td>
+                <td class="${statusClass}">${p.status}</td>
+                <td>${p.agents}</td>
+                <td>${p.duration}</td>
+                <td>${p.impact}</td>
+            </tr>`;
+        });
+        
+        // Sample handoff timeline
+        document.getElementById('handoff-chain').innerHTML = `
+            <div class="handoff">
+                <span class="agent">09:14 DEV-REQ</span>
+                <span class="arrow">→</span>
+                <span class="agent">DEV-IMP-BE</span>
+                <span class="duration">(2m handoff)</span>
+            </div>
+            <div class="handoff">
+                <span class="agent">09:16 DEV-IMP-BE</span>
+                <span class="arrow">→</span>
+                <span class="agent">DEV-QA</span>
+                <span class="duration">(10m work)</span>
+            </div>
+            <div class="handoff">
+                <span class="agent">09:26 DEV-QA</span>
+                <span class="arrow">→</span>
+                <span class="agent">✅ Complete</span>
+                <span class="duration">(3m validation)</span>
+            </div>
+        `;
+    </script>
+</body>
+</html>

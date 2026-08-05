@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AIOps Dashboard</title>
+    <script>
+    // Live polling for dashboard data
+    const POLL_INTERVAL = 30000; // 30 seconds
+    let pollTimer = null;
+    let lastData = null;
+    
+    async function fetchSnapshot() {
+        try {
+            const [snapshotResponse, servicesResponse] = await Promise.all([
+                fetch('/api/snapshot'),
+                fetch('/api/services')
+            ]);
+            
+            let data = {};
+            if (snapshotResponse.ok) {
+                const snapshotData = await snapshotResponse.json();
+                data = { ...data, ...snapshotData };
+            }
+            
+            if (servicesResponse.ok) {
+                const servicesData = await servicesResponse.json();
+                data.services = servicesData;
+            }
+            
+            updateDashboard(data);
+            updateConnectionStatus(true);
+            lastData = data;
+        } catch (err) {
+            console.error('Data fetch failed:', err);
+            updateConnectionStatus(false);
+        }
+    }
+    
+    function updateDashboard(data) {
+        if (!data) return;
+        // Update timestamp
+        const tsEl = document.querySelector('.timestamp');
+        if (tsEl && data.generated_at) {
+            const d = new Date(data.generated_at);
+            tsEl.textContent = 'Last updated: ' + d.toLocaleString();
+        }
+        // Update stats from snapshot
+        if (data.aiops) {
+            const cards = document.querySelectorAll('.stats-grid .stat-card h3');
+            if (cards.length >= 9) {
+                cards[0].textContent = data.aiops.incidents?.total ?? '0';
+                cards[1].textContent = (data.aiops.incidents?.critical ?? 0) + (data.aiops.incidents?.high ?? 0);
+                cards[2].textContent = data.aiops.problems?.total ?? '0';
+                cards[3].textContent = data.aiops.pending_approvals ?? '0';
+                cards[4].textContent = data.aiops.patterns?.total ?? '0';
+                cards[5].textContent = data.aiops.kedb?.total ?? '0';
+                cards[6].textContent = data.aiops.incidents_today ?? '0';
+                cards[7].textContent = data.aiops.incidents_this_week ?? '0';
+            }
+        }
+        // Update services count from services API
+        if (data.services) {
+            const servicesCard = document.querySelector('.stats-grid .stat-card.services h3');
+            if (servicesCard) {
+                servicesCard.textContent = data.services.metadata?.total_services ?? '1';
+            }
+        }
+
+        // Update pipeline + parking lot counts from pipeline API
+        fetch('/api/pipeline')
+            .then(r => r.ok ? r.json() : null)
+            .then(d => {
+                if (d) {
+                    const total = (d.projects?.summary?.total_projects ?? 0) + (d.parking_lot?.summary?.total_active ?? 0);
+                    const el = document.getElementById('pipeline-count');
+                    if (el) el.textContent = total;
+                    // Parking lot = active items + archived/graduated items
+                    const plItems = Array.isArray(d.parking_lot?.items) ? d.parking_lot.items.length
+                                  : Array.isArray(d.parking_lot) ? d.parking_lot.length : 0;
+                    const plArchive = Array.isArray(d.parking_lot?.archive) ? d.parking_lot.archive.length : 0;
+                    const plEl = document.getElementById('parking-lot-count');
+                    if (plEl) plEl.textContent = plItems + plArchive;
+                }
+            })
+            .catch(() => {});
+        // Update omi notes count from API
+        fetch('/api/omi_notes')
+            .then(r => r.ok ? r.json() : null)
+            .then(d => {
+                if (d) {
+                    const total = d.stats?.total ?? 0;
+                    const el = document.getElementById('omi-notes-count');
+                    if (el) el.textContent = total;
+                }
+            })
+            .catch(() => {});
+        // Update fanin dependency count from API
+        fetch('/api/fanin')
+            .then(r => r.ok ? r.json() : null)
+            .then(d => {
+                if (d) {
+                    const total = d.summary?.total_findings ?? 0;
+                    const el = document.getElementById('fanin-count');
+                    if (el) el.textContent = total;
+                }
+            })
+            .catch(() => {});
+        // Update service health
+        if (data.ops && data.ops.services_by_node) {
+            const container = document.querySelector('.services-list');
+            if (container) {
+                let html = '';
+                data.ops.services_by_node.forEach(node => {
+                    const status = node.unhealthy === 0 ? 'up' : 'down';
+                    const statusText = node.unhealthy === 0 ? 'UP' : `${node.unhealthy} DOWN`;
+                    html += `<div class="service-item"><span class="service-indicator ${status}"></span><span class="service-name">${node.node} (${node.healthy}/${node.total})</span><span class="service-status ${status}">${statusText}</span></div>`;
+                });
+                const total = data.ops.services_total;
+                const overallStatus = total.unhealthy === 0 ? 'up' : 'down';
+                html += `<div class="service-item"><span class="service-indicator ${overallStatus}"></span><span class="service-name">Total Services</span><span class="service-status ${overallStatus}">${total.healthy}/${total.total} UP</span></div>`;
+                container.innerHTML = html;
+            }
+        }
+    }
+    
+    function updateConnectionStatus(connected) {
+        let indicator = document.getElementById('connection-indicator');
+        if (!indicator) {
+            indicator = document.createElement('span');
+            indicator.id = 'connection-indicator';
+            indicator.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:10px;';
+            const header = document.querySelector('.header h1');
+            if (header) header.appendChild(indicator);
+        }
+        indicator.style.background = connected ? '#44ff44' : '#ff4444';
+        indicator.style.boxShadow = connected ? '0 0 6px #44ff44' : '0 0 6px #ff4444';
+        indicator.title = connected ? 'Live polling active' : 'Connection lost';
+    }
+    
+    function startPolling() {
+        fetchSnapshot();
+        pollTimer = setInterval(fetchSnapshot, POLL_INTERVAL);
+    }
+    
+    function stopPolling() {
+        if (pollTimer) clearInterval(pollTimer);
+    }
+    
+    document.addEventListener('DOMContentLoaded', startPolling);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopPolling();
+        else startPolling();
+    });
+
+    // ── Cost Analysis Data Fetching ──
+    const COST_API = 'http://localhost:3939/api/v1';
+    let costChart = null;
+
+    async function fetchCostData() {
+        try {
+            const [totalRes, historyRes, modelsRes, providersRes] = await Promise.all([
+                fetch(`${COST_API}/costs/total`),
+                fetch(`${COST_API}/costs/history?days=7`),
+                fetch(`${COST_API}/costs/by-model`),
+                fetch(`${COST_API}/costs/by-provider`)
+            ]);
+
+            if (totalRes.ok) {
+                const d = await totalRes.json();
+                const data = d.data || d;
+                document.getElementById('cost-total').textContent = '$' + (data.total_cost || 0).toFixed(2);
+                document.getElementById('cost-tokens').textContent = (data.total_tokens || 0).toLocaleString();
+                document.getElementById('cost-per-1k').textContent = '$' + (data.cost_per_1k_tokens || 0).toFixed(4);
+                document.getElementById('cost-requests').textContent = (data.total_requests || 0).toLocaleString();
+            }
+
+            if (historyRes.ok) {
+                const d = await historyRes.json();
+                const data = d.data || d;
+                renderCostHistoryChart(data);
+            }
+
+            if (modelsRes.ok) {
+                const d = await modelsRes.json();
+                const data = d.data || d;
+                renderCostByModel(data);
+            }
+
+            if (providersRes.ok) {
+                const d = await providersRes.json();
+                const data = d.data || d;
+                renderCostByProvider(data);
+            }
+        } catch (err) {
+            console.error('Cost data fetch failed:', err);
+        }
+    }
+
+    function renderCostHistoryChart(data) {
+        const labels = data.labels || [];
+        const datasets = data.datasets || [];
+        const rawData = data.raw_data || [];
+
+        let chartLabels = labels;
+        let chartData = [];
+
+        if (rawData.length > 0) {
+            chartLabels = rawData.map(r => r.date ? r.date.slice(5) : '');
+            chartData = rawData.map(r => r.cost || 0);
+        } else if (datasets.length > 0) {
+            chartData = datasets[0].data || [];
+        }
+
+        const ctx = document.getElementById('cost-history-chart').getContext('2d');
+
+        if (costChart) {
+            costChart.destroy();
+        }
+
+        const barColors = chartData.map(v => {
+            const max = Math.max(...chartData, 0.001);
+            const ratio = v / max;
+            if (ratio > 0.7) return '#ff4444';
+            if (ratio > 0.4) return '#ff8800';
+            return '#58a6ff';
+        });
+
+        costChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: chartLabels,
+                datasets: [{
+                    label: 'Daily Cost ($)',
+                    data: chartData,
+                    backgroundColor: barColors,
+                    borderColor: barColors.map(() => 'transparent'),
+                    borderWidth: 0,
+                    borderRadius: 4
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => '$' + ctx.parsed.y.toFixed(2)
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        grid: { color: '#21262d' },
+                        ticks: { color: '#8b949e' }
+                    },
+                    y: {
+                        grid: { color: '#21262d' },
+                        ticks: {
+                            color: '#8b949e',
+                            callback: (v) => '$' + v.toFixed(2)
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    function renderCostByModel(data) {
+        const models = data.models || [];
+        const tbody = document.getElementById('cost-by-model-body');
+        if (!tbody) return;
+
+        const totalCost = models.reduce((s, m) => s + (m.cost || 0), 0);
+
+        tbody.innerHTML = models.map(m => {
+            const pct = m.percentage != null ? m.percentage : (totalCost > 0 ? ((m.cost || 0) / totalCost * 100) : 0);
+            const barWidth = Math.max(pct * 0.8, 2);
+            const barColor = pct > 30 ? '#ff4444' : pct > 15 ? '#ff8800' : '#58a6ff';
+            return `<tr>
+                <td>${m.model_id || m.model || 'Unknown'}</td>
+                <td>$${(m.cost || 0).toFixed(2)}</td>
+                <td>${(m.tokens || 0).toLocaleString()}</td>
+                <td>
+                    <div class="cost-bar-container">
+                        <div class="cost-bar-bg"><div class="cost-bar" style="width:${barWidth}%;background:${barColor}"></div></div>
+                        <span class="cost-bar-label">${pct.toFixed(1)}%</span>
+                    </div>
+                </td>
+                <td>$${(m.cost_per_1k_tokens || 0).toFixed(4)}</td>
+            </tr>`;
+        }).join('');
+    }
+
+    function renderCostByProvider(data) {
+        const providers = data.providers || [];
+        const tbody = document.getElementById('cost-by-provider-body');
+        if (!tbody) return;
+
+        const totalCost = providers.reduce((s, p) => s + (p.cost || 0), 0);
+
+        tbody.innerHTML = providers.map(p => {
+            const pct = p.percentage != null ? p.percentage : (totalCost > 0 ? ((p.cost || 0) / totalCost * 100) : 0);
+            const barWidth = Math.max(pct * 0.8, 2);
+            const barColor = pct > 30 ? '#ff4444' : pct > 15 ? '#ff8800' : '#58a6ff';
+            return `<tr>
+                <td>${p.provider || 'Unknown'}</td>
+                <td>$${(p.cost || 0).toFixed(2)}</td>
+                <td>${(p.tokens || 0).toLocaleString()}</td>
+                <td>
+                    <div class="cost-bar-container">
+                        <div class="cost-bar-bg"><div class="cost-bar" style="width:${barWidth}%;background:${barColor}"></div></div>
+                        <span class="cost-bar-label">${pct.toFixed(1)}%</span>
+                    </div>
+                </td>
+            </tr>`;
+        }).join('');
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        startPolling();
+        fetchCostData();
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopPolling();
+        else startPolling();
+    });
+    </script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0d1117;
+            color: #c9d1d9;
+            line-height: 1.6;
+            padding: 20px;
+        }
+        
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #161b22;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+        }
+        
+        .header h1 {
+            color: #58a6ff;
+            font-size: 2rem;
+            margin-bottom: 10px;
+        }
+        
+        .header .timestamp {
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+        
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+        
+        .stat-card {
+            background: #161b22;
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            text-align: center;
+        }
+        
+        .stat-card h3 {
+            font-size: 2rem;
+            color: #58a6ff;
+            margin-bottom: 5px;
+        }
+        
+        .stat-card p {
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+        
+        .stat-card.critical h3 {
+            color: #ff4444;
+        }
+        
+        .stat-card.warning h3 {
+            color: #ff8800;
+        }
+        
+        .stat-card.success h3 {
+            color: #44ff44;
+        }
+        
+        .section {
+            background: #161b22;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            margin-bottom: 20px;
+            overflow: hidden;
+        }
+        
+        .section-header {
+            background: #21262d;
+            padding: 15px 20px;
+            border-bottom: 1px solid #30363d;
+        }
+        
+        .section-header h2 {
+            color: #58a6ff;
+            font-size: 1.2rem;
+        }
+        
+        .section-content {
+            padding: 20px;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        
+        th, td {
+            text-align: left;
+            padding: 12px;
+            border-bottom: 1px solid #30363d;
+        }
+        
+        th {
+            color: #8b949e;
+            font-weight: 600;
+            font-size: 0.85rem;
+            text-transform: uppercase;
+        }
+        
+        tr:hover {
+            background: #21262d;
+        }
+        
+        .badge {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: white;
+        }
+        
+        .priority-indicator {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 8px;
+        }
+        
+        .empty-state {
+            text-align: center;
+            padding: 40px;
+            color: #8b949e;
+        }
+        
+        .empty-state svg {
+            width: 48px;
+            height: 48px;
+            margin-bottom: 15px;
+            opacity: 0.5;
+        }
+        
+        .two-column {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 20px;
+        }
+        
+        .service-indicator {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 12px;
+            flex-shrink: 0;
+        }
+        
+        .service-indicator.up {
+            background: #44ff44;
+            box-shadow: 0 0 6px #44ff44;
+        }
+        
+        .service-indicator.down {
+            background: #ff4444;
+            box-shadow: 0 0 6px #ff4444;
+        }
+        
+        .services-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+        }
+        
+        .service-item {
+            display: flex;
+            align-items: center;
+            padding: 14px 20px;
+            border-bottom: 1px solid #30363d;
+            font-size: 0.95rem;
+        }
+        
+        .service-item:last-child {
+            border-bottom: none;
+        }
+        
+        .service-item:hover {
+            background: #21262d;
+        }
+        
+        .service-name {
+            flex: 1;
+            color: #c9d1d9;
+        }
+        
+        .service-status {
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            color: #8b949e;
+        }
+        
+        .service-status.up {
+            color: #44ff44;
+        }
+        
+        .service-status.down {
+            color: #ff4444;
+        }
+        
+        @media (max-width: 768px) {
+            .two-column {
+                grid-template-columns: 1fr;
+            }
+            
+            .stats-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            
+            table {
+                font-size: 0.85rem;
+            }
+            
+            th, td {
+                padding: 8px;
+            }
+        }
+        /* Cost Section Styles */
+        .cost-summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+        .cost-card {
+            background: #0d1117;
+            padding: 16px;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            text-align: center;
+        }
+        .cost-card .cost-value {
+            font-size: 1.6rem;
+            font-weight: 700;
+            color: #58a6ff;
+        }
+        .cost-card .cost-label {
+            font-size: 0.8rem;
+            color: #8b949e;
+            margin-top: 4px;
+        }
+        .cost-card.highlight .cost-value {
+            color: #44ff44;
+        }
+        .cost-chart-container {
+            margin-bottom: 20px;
+        }
+        .cost-chart-container canvas {
+            max-height: 250px;
+        }
+        .cost-model-table th,
+        .cost-model-table td {
+            font-size: 0.85rem;
+        }
+        .cost-bar {
+            height: 18px;
+            border-radius: 3px;
+            min-width: 2px;
+            transition: width 0.5s ease;
+        }
+        .cost-bar-container {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .cost-bar-bg {
+            flex: 1;
+            background: #21262d;
+            border-radius: 3px;
+            height: 18px;
+            overflow: hidden;
+        }
+        .cost-bar-label {
+            min-width: 70px;
+            text-align: right;
+            font-size: 0.8rem;
+            color: #8b949e;
+            font-weight: 600;
+        }
+        .cost-subsection {
+            margin-top: 16px;
+        }
+        .cost-subsection h3 {
+            color: #58a6ff;
+            font-size: 1rem;
+            margin-bottom: 12px;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div class="header">
+        <h1>🔧 AIOps Dashboard</h1>
+        <div class="timestamp">Last updated: 2026-07-17 08:44:02</div>
+    </div>
+    
+    <div class="stats-grid">
+        <div class="stat-card critical">
+            <h3>2</h3>
+            <p>Active Incidents</p>
+        </div>
+        <div class="stat-card warning">
+            <h3>2</h3>
+            <p>Critical/High</p>
+        </div>
+        <div class="stat-card">
+            <h3>0</h3>
+            <p>Open Problems</p>
+        </div>
+        <div class="stat-card ">
+            <h3>0</h3>
+            <p>Pending Approvals</p>
+        </div>
+        <div class="stat-card">
+            <h3>0</h3>
+            <p>Recent Patterns</p>
+        </div>
+        <div class="stat-card success">
+            <h3>0</h3>
+            <p>KEDB Entries</p>
+        </div>
+        <div class="stat-card">
+            <h3>0</h3>
+            <p>Incidents Today</p>
+        </div>
+        <div class="stat-card">
+            <h3>1</h3>
+            <p>This Week</p>
+        </div>
+        <div class="stat-card services" onclick="window.location.href='/services';" style="cursor: pointer;">
+            <h3>1</h3>
+            <p>Services</p>
+        </div>
+        <div class="stat-card" onclick="window.location.href='/omi_notes';" style="cursor: pointer;">
+            <h3 id="omi-notes-count">—</h3>
+            <p>Omi Notes</p>
+        </div>
+        <div class="stat-card" onclick="window.location.href='/parking_lot';" style="cursor: pointer;">
+            <h3 id="parking-lot-count">—</h3>
+            <p>Parking Lot</p>
+        </div>
+        <div class="stat-card" onclick="window.location.href='/pipeline';" style="cursor: pointer;">
+            <h3 id="pipeline-count">—</h3>
+            <p>Pipeline</p>
+        </div>
+        <div class="stat-card" onclick="window.location.href='/fanin';" style="cursor: pointer;">
+            <h3 id="fanin-count">—</h3>
+            <p>Dependencies</p>
+        </div>
+    </div>
+    
+    <div class="section">
+        <div class="section-header">
+            <h2>🔑 Key Services</h2>
+        </div>
+        <div class="section-content">
+            <div class="services-list">
+                <div class="service-item"><span class="service-indicator down"></span><span class="service-name">Hermes Gateway</span><span class="service-status down">DOWN</span></div><div class="service-item"><span class="service-indicator down"></span><span class="service-name">P3/P4 Engine</span><span class="service-status down">DOWN</span></div><div class="service-item"><span class="service-indicator up"></span><span class="service-name">System Cron</span><span class="service-status up">UP</span></div><div class="service-item"><span class="service-indicator up"></span><span class="service-name">AIOps Scheduler</span><span class="service-status up">UP</span></div><div class="service-item"><span class="service-indicator up"></span><span class="service-name">Email Sentinel</span><span class="service-status up">UP</span></div><div class="service-item"><span class="service-indicator down"></span><span class="service-name">LLM Server</span><span class="service-status down">DOWN</span></div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Cost Section -->
+    <div class="section">
+        <div class="section-header">
+            <h2>💰 Cost Analysis</h2>
+        </div>
+        <div class="section-content">
+            <div class="cost-summary-grid" id="cost-summary">
+                <div class="cost-card highlight"><div class="cost-value" id="cost-total">—</div><div class="cost-label">Total Cost (30 days)</div></div>
+                <div class="cost-card"><div class="cost-value" id="cost-tokens">—</div><div class="cost-label">Total Tokens</div></div>
+                <div class="cost-card"><div class="cost-value" id="cost-per-1k">—</div><div class="cost-label">Cost / 1K Tokens</div></div>
+                <div class="cost-card"><div class="cost-value" id="cost-requests">—</div><div class="cost-label">Total Requests</div></div>
+            </div>
+
+            <div class="cost-chart-container">
+                <canvas id="cost-history-chart"></canvas>
+            </div>
+
+            <div class="cost-subsection">
+                <h3>Cost by Model</h3>
+                <table class="cost-model-table" id="cost-by-model-table">
+                    <thead><tr><th>Model</th><th>Cost</th><th>Tokens</th><th>% of Total</th><th>Cost / 1K</th></tr></thead>
+                    <tbody id="cost-by-model-body"></tbody>
+                </table>
+            </div>
+
+            <div class="cost-subsection">
+                <h3>Cost by Provider</h3>
+                <table class="cost-model-table" id="cost-by-provider-table">
+                    <thead><tr><th>Provider</th><th>Cost</th><th>Tokens</th><th>% of Total</th></tr></thead>
+                    <tbody id="cost-by-provider-body"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    
+    <div class="two-column">
+        <div class="section">
+            <div class="section-header">
+                <h2>🚨 Active Incidents</h2>
+            </div>
+            <div class="section-content">
+                
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Summary</th>
+                        <th>Status</th>
+                        <th>Assigned</th>
+                        <th>Created</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    
+                <tr>
+                    <td>
+                        <span class="priority-indicator" style="background: #ff8800"></span>
+                        2026-06-23-INC000001
+                    </td>
+                    <td>Workflow 'daily-briefing-morning' failed...</td>
+                    <td><span class="badge" style="background: #ff8800">IN_PROGRESS</span></td>
+                    <td>OPS-MON-LEAD</td>
+                    <td>2026-06-23 10:30</td>
+                </tr>
+            
+                <tr>
+                    <td>
+                        <span class="priority-indicator" style="background: #ff8800"></span>
+                        2026-07-13-INC000001
+                    </td>
+                    <td>Workflow 'daily-briefing-morning' failed...</td>
+                    <td><span class="badge" style="background: #ff8800">IN_PROGRESS</span></td>
+                    <td>OPS-MON-LEAD</td>
+                    <td>2026-07-14 00:30</td>
+                </tr>
+            
+                </tbody>
+            </table>
+        
+            </div>
+        </div>
+        
+        <div class="section">
+            <div class="section-header">
+                <h2>⚠️ Open Problems</h2>
+            </div>
+            <div class="section-content">
+                
+            <div class="empty-state">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"/>
+                    <path d="M12 6v6l4 2"/>
+                </svg>
+                <p>No open problems</p>
+            </div>
+        
+            </div>
+        </div>
+    </div>
+    
+    <div class="two-column">
+        <div class="section">
+            <div class="section-header">
+                <h2>📊 Recent Patterns</h2>
+            </div>
+            <div class="section-content">
+                
+            <div class="empty-state">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"/>
+                    <path d="M12 6v6l4 2"/>
+                </svg>
+                <p>No recent patterns detected</p>
+            </div>
+        
+            </div>
+        </div>
+        
+        <div class="section">
+            <div class="section-header">
+                <h2>📚 Top KEDB Entries</h2>
+            </div>
+            <div class="section-content">
+                
+            <div class="empty-state">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"/>
+                    <path d="M12 6v6l4 2"/>
+                </svg>
+                <p>No active KEDB entries</p>
+            </div>
+        
+            </div>
+        </div>
+    </div>
+    
+    <div style="text-align: center; padding: 20px; color: #8b949e; font-size: 0.85rem;">
+        <p>AIOps System v1.0 | Hermes Agent on Raspberry Pi 5</p>
+        <p>Live polling active — updates every 30 seconds</p>
+    </div>
+</body>
+</html>

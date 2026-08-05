@@ -1,0 +1,7 @@
+name: devorg-model-router
+version: 1.0.0
+description: "Routes delegated tasks to optimal models via devorg ModelRouter. Subscribes to resolve_delegation_model hook — inspects task goals, matches to agent identities, returns per-agent model override."
+author: "Hermes DevOrg"
+kind: standalone
+provides_hooks:
+  - resolve_delegation_model

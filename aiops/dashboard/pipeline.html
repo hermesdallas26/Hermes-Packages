@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Unified Pipeline — Single Pane of Glass</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0d1117;
+            color: #c9d1d9;
+            min-height: 100vh;
+        }
+        /* Header */
+        .header {
+            background: #161b22;
+            border-bottom: 1px solid #30363d;
+            padding: 12px 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .header h1 { font-size: 18px; color: #58a6ff; }
+        .header .stats { display: flex; gap: 16px; font-size: 13px; }
+        .header .stat { color: #8b949e; }
+        .header .stat .num { color: #58a6ff; font-weight: bold; }
+        .connection-status {
+            width: 10px; height: 10px; border-radius: 50%;
+            background: #3fb950; display: inline-block; margin-right: 6px;
+        }
+        .connection-status.offline { background: #f85149; }
+
+        /* Tabs */
+        .tabs {
+            background: #161b22;
+            border-bottom: 1px solid #30363d;
+            display: flex;
+            padding: 0 24px;
+        }
+        .tab {
+            padding: 10px 20px;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            color: #8b949e;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+        .tab:hover { color: #c9d1d9; }
+        .tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
+
+        /* Views */
+        .view { display: none; padding: 20px 24px; }
+        .view.active { display: block; }
+
+        /* Pipeline View */
+        .pipeline-container { display: flex; gap: 20px; }
+        .pipeline-column {
+            flex: 1;
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 16px;
+            min-height: 400px;
+        }
+        .pipeline-column h2 {
+            font-size: 14px; color: #8b949e; margin-bottom: 12px;
+            text-transform: uppercase; letter-spacing: 0.5px;
+        }
+        .pipeline-column.intake { flex: 1.2; }
+        .pipeline-column.output { flex: 0.8; }
+
+        .intake-section { margin-bottom: 16px; }
+        .intake-section h3 {
+            font-size: 13px; color: #58a6ff; margin-bottom: 8px;
+            cursor: pointer; display: flex; align-items: center; gap: 6px;
+        }
+        .intake-section h3 .count {
+            background: #21262d; color: #8b949e; font-size: 11px;
+            padding: 2px 8px; border-radius: 12px;
+        }
+
+        /* Cards */
+        .card {
+            background: #21262d;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 10px 12px;
+            margin-bottom: 8px;
+            cursor: pointer;
+            transition: border-color 0.2s;
+        }
+        .card:hover { border-color: #58a6ff; }
+        .card.selected { border-color: #58a6ff; box-shadow: 0 0 0 1px #58a6ff; }
+        .card-id { font-size: 11px; color: #8b949e; font-family: monospace; }
+        .card-title { font-size: 13px; color: #c9d1d9; margin: 4px 0; }
+        .card-meta { display: flex; gap: 8px; align-items: center; font-size: 11px; }
+        .status-dot {
+            width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+        }
+        .status-dot.new { background: #8b949e; }
+        .status-dot.active { background: #d29922; }
+        .status-dot.in_progress { background: #58a6ff; }
+        .status-dot.completed { background: #3fb950; }
+        .status-dot.blocked { background: #f85149; }
+        .status-dot.archived { background: #484f58; }
+        .status-dot.promoted { background: #bc8cff; }
+        .card-agent {
+            background: #1f6feb; color: #fff; font-size: 10px;
+            padding: 1px 6px; border-radius: 3px;
+        }
+        .card-promoted-to {
+            color: #bc8cff; font-size: 11px; font-family: monospace;
+        }
+
+        /* Kanban View */
+        .kanban-container { display: flex; gap: 12px; overflow-x: auto; }
+        .kanban-column {
+            flex: 1; min-width: 200px;
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 12px;
+        }
+        .kanban-column h2 {
+            font-size: 13px; color: #8b949e; margin-bottom: 10px;
+            text-transform: uppercase; display: flex; justify-content: space-between;
+        }
+        .kanban-column h2 .count { color: #58a6ff; }
+        .kanban-card {
+            background: #21262d; border: 1px solid #30363d;
+            border-radius: 6px; padding: 10px; margin-bottom: 8px;
+            cursor: grab; transition: border-color 0.2s;
+        }
+        .kanban-card:hover { border-color: #58a6ff; }
+        .kanban-card.dragging { opacity: 0.5; }
+        .kanban-card .tier-badge {
+            font-size: 10px; padding: 1px 6px; border-radius: 3px;
+            font-family: monospace; font-weight: bold;
+        }
+        .tier-badge.interest { background: #1f6feb33; color: #58a6ff; }
+        .tier-badge.omi_note { background: #bc8cff33; color: #bc8cff; }
+        .tier-badge.parking_lot { background: #d2992233; color: #d29922; }
+        .tier-badge.project { background: #3fb95033; color: #3fb950; }
+        .kanban-drop-target { border: 2px dashed #58a6ff; }
+
+        /* Agent View */
+        .agent-container { display: flex; gap: 16px; flex-wrap: wrap; }
+        .agent-card {
+            background: #161b22; border: 1px solid #30363d;
+            border-radius: 8px; padding: 16px; flex: 1; min-width: 280px;
+        }
+        .agent-card h3 { font-size: 15px; color: #58a6ff; margin-bottom: 8px; }
+        .agent-card .agent-status { font-size: 12px; margin-bottom: 12px; }
+        .agent-card .agent-work { font-size: 13px; color: #c9d1d9; }
+        .agent-card .agent-work li { margin: 4px 0; list-style: none; }
+
+        /* Detail Panel */
+        .detail-panel {
+            position: fixed; right: 0; top: 0; bottom: 0;
+            width: 400px; background: #161b22;
+            border-left: 1px solid #30363d;
+            padding: 20px; overflow-y: auto;
+            transform: translateX(100%); transition: transform 0.3s;
+            z-index: 100;
+        }
+        .detail-panel.open { transform: translateX(0); }
+        .detail-panel h2 { font-size: 16px; color: #58a6ff; margin-bottom: 12px; }
+        .detail-panel .close-btn {
+            position: absolute; top: 16px; right: 16px;
+            cursor: pointer; color: #8b949e; font-size: 20px;
+        }
+        .detail-section { margin-bottom: 16px; }
+        .detail-section h3 { font-size: 12px; color: #8b949e; text-transform: uppercase; margin-bottom: 6px; }
+        .detail-section p { font-size: 13px; color: #c9d1d9; }
+        .event-list { max-height: 300px; overflow-y: auto; }
+        .event-item {
+            padding: 8px; border-bottom: 1px solid #30363d;
+            font-size: 12px;
+        }
+        .event-item .event-time { color: #8b949e; }
+        .event-item .event-type { color: #58a6ff; font-weight: bold; }
+        .event-item .event-detail { color: #c9d1d9; }
+
+        /* Filters */
+        .filters {
+            display: flex; gap: 12px; margin-bottom: 16px;
+            align-items: center;
+        }
+        .filters select, .filters input {
+            background: #161b22; border: 1px solid #30363d;
+            color: #c9d1d9; padding: 6px 10px; border-radius: 4px;
+            font-size: 13px;
+        }
+        .filters label { font-size: 12px; color: #8b949e; }
+
+        /* Epic/Task expansion */
+        .epic-list { margin-top: 8px; padding-left: 12px; }
+        .epic-item {
+            padding: 6px 8px; margin-bottom: 4px;
+            background: #0d1117; border-radius: 4px; font-size: 12px;
+        }
+        .task-list { margin-top: 4px; padding-left: 12px; }
+        .task-item { padding: 4px; font-size: 11px; color: #8b949e; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1> Project Dashboard</h1>
+        <div class="stats" id="stats-bar">
+            <span class="stat">Interests: <span class="num" id="stat-interests">-</span></span>
+            <span class="stat">Omi Notes: <span class="num" id="stat-omi">-</span></span>
+            <span class="stat">Parking Lot: <span class="num" id="stat-parking">-</span></span>
+            <span class="stat">Projects: <span class="num" id="stat-projects">-</span></span>
+            <span class="stat"><span class="connection-status" id="conn-status"></span><span id="conn-text">Connecting...</span></span>
+        </div>
+    </div>
+
+    <div class="tabs">
+        <div class="tab active" data-view="actions">Action Queue</div>
+        <div class="tab" data-view="pipeline">Pipeline View</div>
+        <div class="tab" data-view="kanban">Kanban View</div>
+        <div class="tab" data-view="agents">Agent View</div>
+    </div>
+
+    <!-- Pipeline View -->
+    <div class="view" id="view-pipeline">
+        <div class="filters">
+            <label>Filter:</label>
+            <select id="pipe-filter-tier">
+                <option value="">All Tiers</option>
+                <option value="interest">Interests</option>
+                <option value="omi_note">Omi Notes</option>
+                <option value="parking_lot">Parking Lot</option>
+                <option value="project">Projects</option>
+            </select>
+            <select id="pipe-filter-status">
+                <option value="">All Statuses</option>
+                <option value="new">New</option>
+                <option value="active">Active</option>
+                <option value="in_progress">In Progress</option>
+                <option value="completed">Completed</option>
+                <option value="blocked">Blocked</option>
+                <option value="archived">Archived</option>
+                <option value="promoted">Promoted</option>
+            </select>
+            <input type="text" id="pipe-search" placeholder="Search..." style="flex:1; max-width:300px;">
+        </div>
+        <div class="pipeline-container">
+            <div class="pipeline-column intake">
+                <h2>Intake Tiers</h2>
+                <div class="intake-section">
+                    <h3 onclick="toggleSection('interests')">Interests <span class="count" id="count-interests">0</span></h3>
+                    <div id="list-interests"></div>
+                </div>
+                <div class="intake-section">
+                    <h3 onclick="toggleSection('omi')">Omi Notes <span class="count" id="count-omi">0</span></h3>
+                    <div id="list-omi"></div>
+                </div>
+                <div class="intake-section">
+                    <h3 onclick="toggleSection('parking')">Parking Lot <span class="count" id="count-parking">0</span></h3>
+                    <div id="list-parking"></div>
+                </div>
+            </div>
+            <div class="pipeline-column output">
+                <h2>Output — Projects</h2>
+                <div id="list-projects"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Kanban View -->
+    <div class="view" id="view-kanban">
+        <div class="filters">
+            <label>Filter:</label>
+            <select id="kanban-filter-status">
+                <option value="">All Statuses</option>
+                <option value="new">New</option>
+                <option value="active">Active</option>
+                <option value="in_progress">In Progress</option>
+                <option value="completed">Completed</option>
+                <option value="blocked">Blocked</option>
+                <option value="archived">Archived</option>
+                <option value="promoted">Promoted</option>
+            </select>
+            <select id="kanban-filter-tag">
+                <option value="">All Tags</option>
+            </select>
+            <p style="color:#8b949e;font-size:12px;margin-left:12px;">
+                Drag a card to another column to <strong>promote</strong> it to that tier.
+                This creates a real entry in the target system and links the lineage.
+            </p>
+        </div>
+        <div class="kanban-container" id="kanban-board">
+            <div class="kanban-column" data-tier="interest">
+                <h2>Interest <span class="count" id="kb-count-interest">0</span></h2>
+                <div class="kanban-cards" id="kb-interest"></div>
+            </div>
+            <div class="kanban-column" data-tier="omi_note">
+                <h2>Omi Notes <span class="count" id="kb-count-omi_note">0</span></h2>
+                <div class="kanban-cards" id="kb-omi_note"></div>
+            </div>
+            <div class="kanban-column" data-tier="parking_lot">
+                <h2>Parking Lot <span class="count" id="kb-count-parking_lot">0</span></h2>
+                <div class="kanban-cards" id="kb-parking_lot"></div>
+            </div>
+            <div class="kanban-column" data-tier="project">
+                <h2>Projects <span class="count" id="kb-count-project">0</span></h2>
+                <div class="kanban-cards" id="kb-project"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Agent View -->
+    <div class="view" id="view-agents">
+        <div class="agent-container" id="agent-grid">
+            <p style="color:#8b949e;">Loading agents...</p>
+        </div>
+    </div>
+
+    <!-- Action Queue View -->
+    <div class="view active" id="view-actions">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+            <h2 style="color:#58a6ff; font-size:16px;">Action Queue</h2>
+            <span style="color:#8b949e; font-size:13px;" id="actions-count">Loading...</span>
+        </div>
+        <div id="actions-list">
+            <p style="color:#8b949e;">Loading pending actions...</p>
+        </div>
+
+        <!-- Goals section -->
+        <div style="margin-top:24px; border-top:1px solid #30363d; padding-top:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <h2 style="color:#58a6ff; font-size:16px;">Goals</h2>
+                <button onclick="showCreateGoalForm()" style="background:#21262d; border:1px solid #30363d; color:#58a6ff; padding:4px 12px; border-radius:4px; cursor:pointer; font-size:12px;">+ New Goal</button>
+            </div>
+            <div id="goals-list">
+                <p style="color:#8b949e;">Loading goals...</p>
+            </div>
+            <div id="create-goal-form" style="display:none; margin-top:12px; background:#161b22; border:1px solid #30363d; border-radius:8px; padding:16px;">
+                <input type="text" id="goal-title" placeholder="Goal title..." style="width:100%; background:#0d1117; border:1px solid #30363d; color:#c9d1d9; padding:8px; border-radius:4px; margin-bottom:8px;">
+                <textarea id="goal-desc" placeholder="Description..." style="width:100%; background:#0d1117; border:1px solid #30363d; color:#c9d1d9; padding:8px; border-radius:4px; margin-bottom:8px; min-height:60px;"></textarea>
+                <select id="goal-priority" style="background:#0d1117; border:1px solid #30363d; color:#c9d1d9; padding:6px; border-radius:4px; margin-bottom:8px;">
+                    <option value="P2">P2</option>
+                    <option value="P1">P1</option>
+                    <option value="P3">P3</option>
+                </select>
+                <div style="display:flex; gap:8px;">
+                    <button onclick="createGoal()" style="background:#238636; border:none; color:#fff; padding:6px 16px; border-radius:4px; cursor:pointer;">Create</button>
+                    <button onclick="hideCreateGoalForm()" style="background:#21262d; border:1px solid #30363d; color:#c9d1d9; padding:6px 16px; border-radius:4px; cursor:pointer;">Cancel</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Detail Panel -->
+    <div class="detail-panel" id="detail-panel">
+        <span class="close-btn" onclick="closeDetail()">&times;</span>
+        <div id="detail-content"></div>
+    </div>
+
+    <script>
+    const API_BASE = 'http://' + window.location.hostname + ':8090/api/pipeline';
+    const POLL_INTERVAL = 30000;
+    let allItems = [];
+    let allTags = [];
+
+    // ── Tab switching ──
+    document.querySelectorAll('.tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+            tab.classList.add('active');
+            document.getElementById('view-' + tab.dataset.view).classList.add('active');
+        });
+    });
+
+    // ── Data fetching ──
+    async function fetchItems() {
+        try {
+            const resp = await fetch(API_BASE + '/items');
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            const data = await resp.json();
+            allItems = data.items || data;
+            updateAllViews();
+            updateConnectionStatus(true);
+        } catch (err) {
+            console.error('Fetch failed:', err);
+            updateConnectionStatus(false);
+        }
+    }
+
+    async function fetchStats() {
+        try {
+            const resp = await fetch(API_BASE + '/stats');
+            if (!resp.ok) return;
+            const stats = await resp.json();
+            document.getElementById('stat-interests').textContent = stats.by_tier?.interest || 0;
+            document.getElementById('stat-omi').textContent = stats.by_tier?.omi_note || 0;
+            document.getElementById('stat-parking').textContent = stats.by_tier?.parking_lot || 0;
+            document.getElementById('stat-projects').textContent = stats.by_tier?.project || 0;
+        } catch (err) { /* silent */ }
+    }
+
+    async function fetchAgents() {
+        try {
+            const resp = await fetch(API_BASE + '/agents');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            renderAgents(data.agents || data);
+        } catch (err) { /* silent */ }
+    }
+
+    async function fetchItemDetail(id) {
+        try {
+            const [itemResp, eventsResp] = await Promise.all([
+                fetch(API_BASE + '/items/' + encodeURIComponent(id)),
+                fetch(API_BASE + '/items/' + encodeURIComponent(id) + '/events'),
+            ]);
+            const item = await itemResp.json();
+            const events = await eventsResp.json();
+            showDetail(item, events.events || events);
+        } catch (err) {
+            console.error('Detail fetch failed:', err);
+        }
+    }
+
+    // ── Connection status ──
+    function updateConnectionStatus(online) {
+        const dot = document.getElementById('conn-status');
+        const text = document.getElementById('conn-text');
+        dot.className = 'connection-status' + (online ? '' : ' offline');
+        text.textContent = online ? 'Connected' : 'Offline';
+    }
+
+    // ── Rendering ──
+    function updateAllViews() {
+        renderPipelineView();
+        renderKanbanView();
+        fetchAgents();
+        fetchStats();
+    }
+
+    function getFilteredItems() {
+        let items = allItems;
+        const tier = document.getElementById('pipe-filter-tier')?.value;
+        const status = document.getElementById('pipe-filter-status')?.value;
+        const search = document.getElementById('pipe-search')?.value?.toLowerCase();
+        if (tier) items = items.filter(i => i.tier === tier);
+        if (status) items = items.filter(i => i.status === status);
+        if (search) items = items.filter(i =>
+            (i.title || '').toLowerCase().includes(search) ||
+            (i.id || '').toLowerCase().includes(search)
+        );
+        return items;
+    }
+
+    function renderCard(item) {
+        const tags = (() => { try { return JSON.parse(item.tags || '[]'); } catch { return []; } })();
+        const promotedTo = item.promoted_to_ids ? item.promoted_to_ids.split(',') : [];
+        return `
+            <div class="card" onclick="fetchItemDetail('${item.id}')" data-id="${item.id}">
+                <div class="card-id">${item.id}</div>
+                <div class="card-title">${escapeHtml(item.title || 'Untitled')}</div>
+                <div class="card-meta">
+                    <span class="status-dot ${item.status || 'new'}" title="${item.status}"></span>
+                    ${item.agent ? `<span class="card-agent">${item.agent}</span>` : ''}
+                    ${item.priority ? `<span style="color:#8b949e">${item.priority}</span>` : ''}
+                    ${tags.slice(0,3).map(t => `<span style="color:#8b949e;font-size:10px">${t}</span>`).join('')}
+                </div>
+                ${promotedTo.length ? `<div class="card-promoted-to">→ ${promotedTo.join(', ')}</div>` : ''}
+            </div>
+        `;
+    }
+
+    function renderPipelineView() {
+        const items = getFilteredItems();
+        const byTier = {
+            interest: items.filter(i => i.tier === 'interest'),
+            omi_note: items.filter(i => i.tier === 'omi_note'),
+            parking_lot: items.filter(i => i.tier === 'parking_lot'),
+            project: items.filter(i => i.tier === 'project'),
+        };
+
+        document.getElementById('count-interests').textContent = byTier.interest.length;
+        document.getElementById('count-omi').textContent = byTier.omi_note.length;
+        document.getElementById('count-parking').textContent = byTier.parking_lot.length;
+
+        document.getElementById('list-interests').innerHTML = byTier.interest.map(renderCard).join('') || '<p style="color:#484f58;font-size:12px;padding:8px;">No interests</p>';
+        document.getElementById('list-omi').innerHTML = byTier.omi_note.map(renderCard).join('') || '<p style="color:#484f58;font-size:12px;padding:8px;">No omi notes</p>';
+        document.getElementById('list-parking').innerHTML = byTier.parking_lot.map(renderCard).join('') || '<p style="color:#484f58;font-size:12px;padding:8px;">No parking lot items</p>';
+        document.getElementById('list-projects').innerHTML = byTier.project.map(renderCard).join('') || '<p style="color:#484f58;font-size:12px;padding:8px;">No projects</p>';
+    }
+
+    function renderKbanCard(item) {
+        const tierClass = item.tier || 'interest';
+        const tierLabel = {
+            interest: 'INT', omi_note: 'ON', parking_lot: 'PARK', project: 'PROJ'
+        }[tierClass] || item.tier;
+        return `
+            <div class="kanban-card" draggable="true" data-id="${item.id}" onclick="fetchItemDetail('${item.id}')">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                    <span class="tier-badge ${tierClass}">${tierLabel}</span>
+                    <span class="status-dot ${item.status || 'new'}"></span>
+                </div>
+                <div style="font-size:13px;color:#c9d1d9;">${escapeHtml(item.title || 'Untitled')}</div>
+                <div style="font-size:11px;color:#8b949e;margin-top:4px;">${item.id}</div>
+                ${item.agent ? `<div style="margin-top:4px;"><span class="card-agent">${item.agent}</span></div>` : ''}
+            </div>
+        `;
+    }
+
+    function renderKanbanView() {
+        const statusFilter = document.getElementById('kanban-filter-status')?.value;
+        let items = allItems;
+        if (statusFilter) items = items.filter(i => (i.status || 'new') === statusFilter);
+
+        const tiers = ['interest', 'omi_note', 'parking_lot', 'project'];
+        const tierLabels = {
+            interest: 'INT', omi_note: 'ON', parking_lot: 'PARK', project: 'PROJ'
+        };
+        tiers.forEach(tier => {
+            const colItems = items.filter(i => i.tier === tier);
+            const container = document.getElementById('kb-' + tier);
+            if (container) {
+                container.innerHTML = colItems.map(item => renderKbanCard(item)).join('');
+                document.getElementById('kb-count-' + tier).textContent = colItems.length;
+            }
+        });
+    }
+
+    function renderAgents(agents) {
+        const grid = document.getElementById('agent-grid');
+        if (!agents || agents.length === 0) {
+            grid.innerHTML = '<p style="color:#8b949e;">No agents found. Run the sync runner to populate.</p>';
+            return;
+        }
+        grid.innerHTML = agents.map(a => `
+            <div class="agent-card">
+                <h3>${escapeHtml(a.agent_id || a.node || 'Unknown')}</h3>
+                <div class="agent-status">
+                    <span class="status-dot ${a.status === 'online' ? 'completed' : a.status === 'busy' ? 'in_progress' : 'archived'}"></span>
+                    ${a.status || 'unknown'}
+                    ${a.last_seen ? ' · last seen ' + a.last_seen : ''}
+                </div>
+                <div class="agent-work">
+                    ${a.current_item_id ? '<p>Working on: ' + a.current_item_id + '</p>' : '<p style="color:#8b949e;">Idle</p>'}
+                    <p>Queue: ${a.queue_depth || 0}</p>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    // ── Detail Panel ──
+    function showDetail(item, events) {
+        const panel = document.getElementById('detail-panel');
+        const content = document.getElementById('detail-content');
+        const tags = (() => { try { return JSON.parse(item.tags || '[]'); } catch { return []; } })();
+        const detail = (() => { try { return JSON.parse(item.detail || '{}'); } catch { return {}; } })();
+
+        content.innerHTML = `
+            <h2>${escapeHtml(item.title || 'Untitled')}</h2>
+            <div class="detail-section">
+                <h3>ID</h3>
+                <p style="font-family:monospace;font-size:12px;">${item.id}</p>
+            </div>
+            <div class="detail-section">
+                <h3>Tier</h3>
+                <p>${item.tier}</p>
+            </div>
+            <div class="detail-section">
+                <h3>Status</h3>
+                <p><span class="status-dot ${item.status}"></span> ${item.status || 'new'}</p>
+            </div>
+            ${item.priority ? `<div class="detail-section"><h3>Priority</h3><p>${item.priority}</p></div>` : ''}
+            ${item.source ? `<div class="detail-section"><h3>Source</h3><p style="word-break:break-all;font-size:12px;">${escapeHtml(item.source)}</p></div>` : ''}
+            ${tags.length ? `<div class="detail-section"><h3>Tags</h3><p>${tags.map(t => '<span style="background:#21262d;padding:2px 8px;border-radius:3px;margin:2px;display:inline-block;font-size:11px;">' + escapeHtml(t) + '</span>').join('')}</p></div>` : ''}
+            ${item.agent ? `<div class="detail-section"><h3>Agent</h3><p><span class="card-agent">${item.agent}</span></p></div>` : ''}
+            ${item.epic_count ? `<div class="detail-section"><h3>Epics</h3><p>${item.epic_count} epics, ${item.task_count} tasks, ${Math.round((item.completion_pct || 0) * 100)}% complete</p></div>` : ''}
+            ${item.created_at ? `<div class="detail-section"><h3>Created</h3><p style="font-size:12px;">${item.created_at}</p></div>` : ''}
+            ${item.created_by ? `<div class="detail-section"><h3>Created By</h3><p>${item.created_by}</p></div>` : ''}
+            ${detail.notes ? `<div class="detail-section"><h3>Notes</h3><p style="font-size:12px;">${escapeHtml(detail.notes)}</p></div>` : ''}
+            <div class="detail-section">
+                <h3>Events (${events.length})</h3>
+                <div class="event-list">
+                    ${events.map(e => `
+                        <div class="event-item">
+                            <span class="event-time">${e.timestamp || ''}</span>
+                            <span class="event-type">${e.event_type}</span>
+                            <div class="event-detail">${escapeHtml(e.detail || '')}</div>
+                        </div>
+                    `).join('') || '<p style="color:#484f58;font-size:12px;">No events</p>'}
+                </div>
+            </div>
+        `;
+        panel.classList.add('open');
+    }
+
+    function closeDetail() {
+        document.getElementById('detail-panel').classList.remove('open');
+    }
+
+    // ── Kanban drag-and-drop (TIER PROMOTION) ──
+    document.addEventListener('dragstart', (e) => {
+        if (e.target.classList.contains('kanban-card')) {
+            e.target.classList.add('dragging');
+            e.dataTransfer.setData('text/plain', e.target.dataset.id);
+        }
+    });
+    document.addEventListener('dragend', (e) => {
+        if (e.target.classList.contains('kanban-card')) {
+            e.target.classList.remove('dragging');
+        }
+    });
+    document.querySelectorAll('.kanban-column').forEach(col => {
+        col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('kanban-drop-target'); });
+        col.addEventListener('dragleave', () => col.classList.remove('kanban-drop-target'));
+        col.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            col.classList.remove('kanban-drop-target');
+            const itemId = e.dataTransfer.getData('text/plain');
+            const targetTier = col.dataset.tier;
+            if (!itemId || !targetTier) return;
+
+            // Find the item to check if it's already in this tier
+            const item = allItems.find(i => i.id === itemId);
+            if (item && item.tier === targetTier) {
+                // Same tier — no promotion needed
+                return;
+            }
+
+            // Confirm promotion
+            const tierNames = {
+                interest: 'Interest', omi_note: 'Omi Note',
+                parking_lot: 'Parking Lot', project: 'Project'
+            };
+            if (!confirm(`Promote "${item?.title || itemId}" from ${tierNames[item?.tier] || item?.tier} to ${tierNames[targetTier]}?`)) {
+                return;
+            }
+
+            try {
+                const resp = await fetch(API_BASE + '/items/' + encodeURIComponent(itemId) + '/promote', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({to_tier: targetTier}),
+                });
+                if (!resp.ok) {
+                    const err = await resp.json().catch(() => ({}));
+                    alert('Promotion failed: ' + (err.detail || resp.statusText));
+                } else {
+                    const result = await resp.json();
+                    console.log('Promoted:', result);
+                    alert(`Promoted to ${tierNames[targetTier]}: ${result.new_item?.id || 'created'}`);
+                }
+                fetchItems();
+            } catch (err) {
+                console.error('Promotion failed:', err);
+                alert('Promotion failed: ' + err.message);
+            }
+        });
+    });
+
+    // ── Filters ──
+    document.getElementById('pipe-filter-tier')?.addEventListener('change', renderPipelineView);
+    document.getElementById('pipe-filter-status')?.addEventListener('change', renderPipelineView);
+    document.getElementById('pipe-search')?.addEventListener('input', renderPipelineView);
+    document.getElementById('kanban-filter-status')?.addEventListener('change', renderKanbanView);
+
+    // ── Utilities ──
+    function escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
+    function toggleSection(name) {
+        const list = document.getElementById('list-' + name);
+        list.style.display = list.style.display === 'none' ? 'block' : 'none';
+    }
+
+    // ── Action Queue ──
+    let allGoals = [];
+
+    async function fetchPendingActions() {
+        try {
+            const resp = await fetch(API_BASE + '/pending-actions');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const actions = data.pending_actions || data.actions || data || [];
+            renderActions(actions);
+            updateConnectionStatus(true);
+        } catch (err) { /* silent */ }
+    }
+
+    async function fetchGoals() {
+        try {
+            const resp = await fetch(API_BASE + '/goals');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            allGoals = data.goals || data || [];
+            renderGoals(allGoals);
+        } catch (err) { /* silent */ }
+    }
+
+    function actionLabel(type) {
+        const labels = {
+            set_purpose: 'Set Purpose',
+            set_goal: 'Set Goal',
+            approve_promotion: 'Approve Promotion',
+            design_decision: 'Design Decision',
+            review_proposal: 'Review Proposal',
+        };
+        return labels[type] || type;
+    }
+
+    function renderActions(actions) {
+        const container = document.getElementById('actions-list');
+        document.getElementById('actions-count').textContent = actions.length + ' pending';
+
+        if (actions.length === 0) {
+            container.innerHTML = '<div style="text-align:center; padding:40px; color:#3fb950;"><p>✓ No pending actions. All clear.</p></div>';
+            return;
+        }
+
+        // Split into groups
+        const purposeItems = actions.filter(a => a.pending_action === 'set_purpose');
+        const goalItems = actions.filter(a => a.pending_action === 'set_goal');
+        const otherItems = actions.filter(a => a.pending_action !== 'set_purpose' && a.pending_action !== 'set_goal');
+
+        let html = '';
+
+        if (purposeItems.length > 0) {
+            html += `<div style="color:#d29922; font-size:13px; font-weight:bold; margin-bottom:8px; padding-bottom:4px; border-bottom:1px solid #30363d;">⚠ Set Purpose (${purposeItems.length})</div>`;
+            html += purposeItems.map(a => renderActionItem(a)).join('');
+        }
+
+        if (goalItems.length > 0) {
+            html += `<div style="color:#d29922; font-size:13px; font-weight:bold; margin:16px 0 8px 0; padding-bottom:4px; border-bottom:1px solid #30363d;">🎯 Set Goal (${goalItems.length})</div>`;
+            html += goalItems.map(a => renderActionItem(a)).join('');
+        }
+
+        if (otherItems.length > 0) {
+            html += `<div style="color:#d29922; font-size:13px; font-weight:bold; margin:16px 0 8px 0; padding-bottom:4px; border-bottom:1px solid #30363d;">📋 Other (${otherItems.length})</div>`;
+            html += otherItems.map(a => renderActionItem(a)).join('');
+        }
+
+        container.innerHTML = html;
+    }
+
+    function renderActionItem(a) {
+            const actionType = a.pending_action;
+            const detail = a.detail_json ? (() => { try { return JSON.parse(a.detail_json); } catch { return {}; } })() : {};
+            let formHtml = '';
+
+            if (actionType === 'set_purpose') {
+                formHtml = `
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <input type="text" id="purpose-${a.id}" placeholder="Why does this item exist?" value="${escapeHtml(a.purpose || '')}"
+                            style="flex:1; background:#0d1117; border:1px solid #30363d; color:#c9d1d9; padding:8px; border-radius:4px;">
+                        <button onclick="resolvePending('${a.id}', 'set_purpose')" style="background:#238636; border:none; color:#fff; padding:6px 14px; border-radius:4px; cursor:pointer; white-space:nowrap;">Set Purpose</button>
+                        <button onclick="archiveItem('${a.id}')" style="background:#21262d; border:1px solid #30363d; color:#8b949e; padding:6px 12px; border-radius:4px; cursor:pointer; white-space:nowrap;" title="Archive — no purpose, closing this item">🗂️ Archive</button>
+                    </div>
+                `;
+            } else if (actionType === 'set_goal') {
+                formHtml = `
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <select id="goal-${a.id}" style="flex:1; min-width:0; background:#0d1117; border:1px solid #30363d; color:#c9d1d9; padding:6px; border-radius:4px;">
+                            <option value="">Select a goal...</option>
+                            ${allGoals.map(g => `<option value="${g.id}" ${a.goal_id === g.id ? 'selected' : ''}>${escapeHtml(g.title)}</option>`).join('')}
+                        </select>
+                        <button onclick="resolvePending('${a.id}', 'set_goal')" style="flex-shrink:0; background:#238636; border:none; color:#fff; padding:6px 10px; border-radius:4px; cursor:pointer; white-space:nowrap; font-size:12px;">Set Goal</button>
+                        <button onclick="archiveItem('${a.id}')" style="flex-shrink:0; background:#21262d; border:1px solid #30363d; color:#8b949e; padding:6px 8px; border-radius:4px; cursor:pointer; white-space:nowrap; font-size:12px;" title="Archive">🗂️</button>
+                    </div>
+                `;
+            } else if (actionType === 'approve_promotion') {
+                formHtml = `
+                    <div style="display:flex; gap:8px;">
+                        <button onclick="resolvePending('${a.id}', 'approve', {approved: true})" style="background:#238636; border:none; color:#fff; padding:4px 12px; border-radius:4px; cursor:pointer;">Approve</button>
+                        <button onclick="resolvePending('${a.id}', 'approve', {approved: false})" style="background:#da3633; border:none; color:#fff; padding:4px 12px; border-radius:4px; cursor:pointer;">Reject</button>
+                    </div>
+                `;
+            } else if (actionType === 'design_decision') {
+                formHtml = `
+                    <p style="color:#8b949e; font-size:12px; margin-bottom:8px;">${escapeHtml(detail.question || '')}</p>
+                    <textarea id="decision-${a.id}" placeholder="Your decision..." style="width:100%; background:#0d1117; border:1px solid #30363d; color:#c9d1d9; padding:8px; border-radius:4px; margin-bottom:8px; min-height:60px;"></textarea>
+                    <div style="display:flex; gap:8px;">
+                        <button onclick="resolvePending('${a.id}', 'design_decision', {decision: document.getElementById('decision-${a.id}').value, approved: true})" style="background:#238636; border:none; color:#fff; padding:4px 12px; border-radius:4px; cursor:pointer;">Decide</button>
+                        <button onclick="resolvePending('${a.id}', 'design_decision', {decision: document.getElementById('decision-${a.id}').value, approved: false})" style="background:#da3633; border:none; color:#fff; padding:4px 12px; border-radius:4px; cursor:pointer;">Override</button>
+                    </div>
+                `;
+            } else if (actionType === 'review_proposal') {
+                const proposalGoal = detail.proposed_goal_id || '';
+                const proposalTitle = detail.proposed_goal_title || 'Unknown goal';
+                const rationale = detail.rationale || 'No rationale provided';
+                formHtml = `
+                    <div style="background:#0d1117; border:1px solid #58a6ff; border-radius:6px; padding:10px; margin-bottom:8px;">
+                        <div style="font-size:11px; color:#58a6ff; font-weight:bold; margin-bottom:4px;">🗂️ Proposed Goal</div>
+                        <div style="font-size:13px; color:#c9d1d9; margin-bottom:4px;"><strong>${escapeHtml(proposalTitle)}</strong></div>
+                        <div style="font-size:11px; color:#8b949e;">${escapeHtml(rationale)}</div>
+                    </div>
+                    <div style="display:flex; gap:8px;">
+                        <button onclick="resolvePending('${a.id}', 'review_proposal', {approved: true, goal_id: '${proposalGoal}'})" style="background:#238636; border:none; color:#fff; padding:6px 16px; border-radius:4px; cursor:pointer; font-size:13px;">✓ Accept</button>
+                        <button onclick="resolvePending('${a.id}', 'review_proposal', {approved: false})" style="background:#21262d; border:1px solid #8b949e; color:#c9d1d9; padding:6px 16px; border-radius:4px; cursor:pointer; font-size:13px;">✗ Reject</button>
+                    </div>
+                `;
+            } else {
+                formHtml = `<button onclick="resolvePending('${a.id}', '${actionType}')" style="background:#238636; border:none; color:#fff; padding:4px 12px; border-radius:4px; cursor:pointer;">Resolve</button>`;
+            }
+
+            return `
+                <div style="background:#161b22; border:1px solid #30363d; border-left:3px solid #d29922; border-radius:6px; padding:12px; margin-bottom:12px; overflow:hidden;">
+                    <div style="display:flex; justify-content:space-between; align-items:start; margin-bottom:8px;">
+                        <div>
+                            <span style="color:#d29922; font-size:11px; font-weight:bold;">⚠ ${actionLabel(actionType)}</span>
+                            <div style="font-size:13px; color:#c9d1d9; margin-top:4px;">${escapeHtml(a.title)}</div>
+                            <div style="font-size:11px; color:#8b949e; margin-top:2px;">${a.id} · ${a.tier}</div>
+                        </div>
+                    </div>
+                    ${a.purpose ? `<div style="font-size:12px; color:#8b949e; margin-bottom:8px;">Current purpose: ${escapeHtml(a.purpose)}</div>` : ''}
+                    ${a.goal_title ? `<div style="font-size:12px; color:#58a6ff; margin-bottom:8px;">Goal: ${escapeHtml(a.goal_title)}</div>` : ''}
+                    ${formHtml}
+                </div>
+            `;
+    }
+
+    async function resolvePending(itemId, actionType, extra = {}) {
+        let body = {};
+        if (actionType === 'set_purpose') {
+            body.purpose = document.getElementById('purpose-' + itemId).value;
+        } else if (actionType === 'set_goal') {
+            body.goal_id = document.getElementById('goal-' + itemId).value;
+        } else {
+            Object.assign(body, extra);
+        }
+        try {
+            const resp = await fetch(API_BASE + '/items/' + encodeURIComponent(itemId) + '/resolve-pending', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(body),
+            });
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({}));
+                alert('Failed: ' + (err.detail || resp.statusText));
+            } else {
+                fetchPendingActions();
+                fetchItems();
+            }
+        } catch (err) {
+            alert('Error: ' + err.message);
+        }
+    }
+
+    function renderGoals(goals) {
+            const container = document.getElementById('goals-list');
+            if (goals.length === 0) {
+                container.innerHTML = '<p style="color:#8b949e; font-size:13px;">No goals created yet. Click "+ New Goal" to create one.</p>';
+                return;
+            }
+            // Sort by priority: P1 first, then P2, P3
+            const pOrder = {P1: 0, P2: 1, P3: 2};
+            const sorted = [...goals].sort((a, b) => (pOrder[a.priority] ?? 2) - (pOrder[b.priority] ?? 2));
+            container.innerHTML = sorted.map(g => `
+                <div style="background:#161b22; border:1px solid #30363d; border-radius:6px; padding:12px; margin-bottom:8px;" id="goal-card-${g.id}">
+                    <div style="display:flex; justify-content:space-between; align-items:start;">
+                        <div>
+                            <div style="font-size:14px; color:#c9d1d9;" id="goal-title-${g.id}">${escapeHtml(g.title)}</div>
+                            ${g.description ? `<div style="font-size:12px; color:#8b949e; margin-top:4px;" id="goal-desc-${g.id}">${escapeHtml(g.description)}</div>` : ''}
+                            <div style="font-size:11px; color:#8b949e; margin-top:4px;">${g.id} · ${g.priority || 'P2'} · ${g.status}</div>
+                        </div>
+                        <div style="display:flex; gap:6px; align-items:center;">
+                            <button onclick="showEditGoal('${g.id}', '${escapeHtml(g.title).replace(/'/g, "\\'")}', '${(g.description || '').replace(/'/g, "\\'")}')" style="background:#21262d; border:1px solid #30363d; color:#8b949e; padding:3px 8px; border-radius:4px; cursor:pointer; font-size:11px;">✏️ Edit</button>
+                            <span class="status-dot ${g.status === 'active' ? 'in_progress' : g.status === 'completed' ? 'completed' : 'archived'}"></span>
+                        </div>
+                    </div>
+                    <div id="goal-edit-form-${g.id}" style="display:none; margin-top:10px; padding:10px; background:#0d1117; border:1px solid #30363d; border-radius:4px;">
+                        <input type="text" id="edit-goal-title-${g.id}" style="width:100%; background:#0d1117; border:1px solid #30363d; color:#c9d1d9; padding:6px; border-radius:4px; margin-bottom:6px; box-sizing:border-box;">
+                        <input type="text" id="edit-goal-desc-${g.id}" placeholder="Description (optional)" style="width:100%; background:#0d1117; border:1px solid #30363d; color:#c9d1d9; padding:6px; border-radius:4px; margin-bottom:6px; box-sizing:border-box;">
+                        <select id="edit-goal-priority-${g.id}" style="width:100%; background:#0d1117; border:1px solid #30363d; color:#c9d1d9; padding:6px; border-radius:4px; margin-bottom:6px; box-sizing:border-box;">
+                            <option value="P1" ${(g.priority === 'P1') ? 'selected' : ''}>P1 — Critical</option>
+                            <option value="P2" ${(!g.priority || g.priority === 'P2') ? 'selected' : ''}>P2 — Important</option>
+                            <option value="P3" ${(g.priority === 'P3') ? 'selected' : ''}>P3 — Nice to have</option>
+                        </select>
+                        <div style="display:flex; gap:8px;">
+                            <button onclick="saveGoalEdit('${g.id}')" style="background:#238636; border:none; color:#fff; padding:5px 12px; border-radius:4px; cursor:pointer; font-size:12px;">Save</button>
+                            <button onclick="cancelGoalEdit('${g.id}')" style="background:#21262d; border:1px solid #30363d; color:#8b949e; padding:5px 12px; border-radius:4px; cursor:pointer; font-size:12px;">Cancel</button>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+    }
+
+    function showCreateGoalForm() {
+        document.getElementById('create-goal-form').style.display = 'block';
+    }
+    function hideCreateGoalForm() {
+        document.getElementById('create-goal-form').style.display = 'none';
+        document.getElementById('goal-title').value = '';
+        document.getElementById('goal-desc').value = '';
+    }
+
+    async function createGoal() {
+        const title = document.getElementById('goal-title').value.trim();
+        const desc = document.getElementById('goal-desc').value.trim();
+        const priority = document.getElementById('goal-priority').value;
+        if (!title) { alert('Title required'); return; }
+        try {
+            const resp = await fetch(API_BASE + '/goals', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title, description: desc, priority}),
+            });
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({}));
+                alert('Failed: ' + (err.detail || resp.statusText));
+            } else {
+                hideCreateGoalForm();
+                fetchGoals();
+            }
+        } catch (err) {
+            alert('Error: ' + err.message);
+        }
+    }
+
+    async function archiveItem(itemId) {
+        if (!confirm('Archive this item? It will be removed from the queue and marked as archived.')) return;
+        try {
+            const resp = await fetch(API_BASE + '/items/' + encodeURIComponent(itemId) + '/resolve-pending', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({archive: true}),
+            });
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({}));
+                alert('Failed: ' + (err.detail || resp.statusText));
+            } else {
+                fetchPendingActions();
+                fetchItems();
+            }
+        } catch (err) {
+            alert('Error: ' + err.message);
+        }
+    }
+
+    function showEditGoal(id, title, desc) {
+        document.getElementById('edit-goal-title-' + id).value = title;
+        document.getElementById('edit-goal-desc-' + id).value = desc || '';
+        document.getElementById('goal-edit-form-' + id).style.display = 'block';
+    }
+
+    function cancelGoalEdit(id) {
+        document.getElementById('goal-edit-form-' + id).style.display = 'none';
+    }
+
+    async function saveGoalEdit(id) {
+        const title = document.getElementById('edit-goal-title-' + id).value.trim();
+        const desc = document.getElementById('edit-goal-desc-' + id).value.trim();
+        const priority = document.getElementById('edit-goal-priority-' + id).value;
+        if (!title) { alert('Title required'); return; }
+        try {
+            const resp = await fetch(API_BASE + '/goals/' + encodeURIComponent(id), {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title, description: desc, priority}),
+            });
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({}));
+                alert('Failed: ' + (err.detail || resp.statusText));
+            } else {
+                cancelGoalEdit(id);
+                fetchGoals();
+            }
+        } catch (err) {
+            alert('Error: ' + err.message);
+        }
+    }
+
+    // ── Init ──
+    fetchItems();
+    setInterval(fetchItems, POLL_INTERVAL);
+    setInterval(fetchStats, POLL_INTERVAL);
+    fetchPendingActions();
+    fetchGoals();
+    setInterval(fetchPendingActions, POLL_INTERVAL);
+    setInterval(fetchGoals, POLL_INTERVAL);
+    setInterval(fetchStats, POLL_INTERVAL);
+    </script>
+</body>
+</html>

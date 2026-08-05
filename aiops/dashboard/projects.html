@@ -1,0 +1,957 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Project Pipeline - AIOps Dashboard</title>
+    <script>
+    // Live polling for pipeline data
+    const POLL_INTERVAL = 30000; // 30 seconds
+    let pollTimer = null;
+    let lastData = null;
+    // Global cache so drill-down modals can look up items by id without refetching
+    let pipelineData = { projects: [], parking_lot: [] };
+
+    async function fetchPipeline() {
+        try {
+            const response = await fetch('/api/pipeline');
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            updatePipelinePage(data);
+            updateConnectionStatus(true);
+            lastData = data;
+        } catch (err) {
+            console.error('Pipeline fetch failed:', err);
+            updateConnectionStatus(false);
+        }
+    }
+
+    function updatePipelinePage(data) {
+        if (!data) return;
+
+        // Normalize the response into { projects, parking_lot, metadata }
+        // Supports several common shapes from the API:
+        //   - data.projects (array of project objects)
+        //   - data.projects.projects (nested object with array — pipeline.json shape)
+        //   - data.parking_lot or data.parking_lot_items (array)
+        //   - data.parking_lot.items (nested object with array — pipeline.json shape)
+        //   - data.metadata (counts) — fall back to computed counts if absent
+        const projects = Array.isArray(data.projects) ? data.projects
+                      : Array.isArray(data.projects?.projects) ? data.projects.projects
+                      : Array.isArray(data.pm_projects) ? data.pm_projects
+                      : Array.isArray(data) ? data
+                      : [];
+        const parkingLot = Array.isArray(data.parking_lot) ? data.parking_lot
+                        : Array.isArray(data.parking_lot?.items) ? data.parking_lot.items
+                        : Array.isArray(data.parking_lot_items) ? data.parking_lot_items
+                        : Array.isArray(data.parkingLot) ? data.parkingLot
+                        : [];
+        const parkingArchive = Array.isArray(data.parking_lot?.archive) ? data.parking_lot.archive
+                             : [];
+
+        // Cache for drill-down lookups
+        pipelineData.projects = projects;
+        pipelineData.parking_lot = parkingLot;
+        pipelineData.parking_archive = parkingArchive;
+        pipelineData.raw = data;
+
+        updateSummaryStats({ projects, metadata: data.metadata || {} });
+        updateProjectCards(projects);
+
+        // Update timestamp
+        const tsEl = document.querySelector('.timestamp');
+        if (tsEl) {
+            const ts = data.server_time || data.generated_at || data.timestamp || new Date().toISOString();
+            const d = new Date(ts);
+            tsEl.textContent = 'Last updated: ' + (isNaN(d.getTime()) ? ts : d.toLocaleString());
+        }
+    }
+
+    function updateSummaryStats(data) {
+        const projects = data.projects || [];
+        const meta = data.metadata || {};
+
+        // Active = not cancelled/declined/completed/graduated
+        const active = typeof meta.active_projects === 'number' ? meta.active_projects
+                     : projects.filter(p => !['cancelled', 'declined', 'completed', 'graduated', 'done']
+                                              .includes(String(p.status || p.project_status || '').toLowerCase())).length;
+
+        // Total epics: sum across projects, or from metadata
+        let totalEpics = typeof meta.total_epics === 'number' ? meta.total_epics : 0;
+        if (!totalEpics) {
+            totalEpics = projects.reduce((sum, p) => {
+                const epics = p.epics || p.epic_list || [];
+                const n = Array.isArray(epics) ? epics.length : (p.epics_total || p.epic_count || 0);
+                return sum + (typeof n === 'number' ? n : 0);
+            }, 0);
+        }
+
+        // Total tasks: sum across epics
+        let totalTasks = typeof meta.total_tasks === 'number' ? meta.total_tasks : 0;
+        if (!totalTasks) {
+            totalTasks = projects.reduce((sum, p) => {
+                const epics = p.epics || p.epic_list || [];
+                if (Array.isArray(epics)) {
+                    return sum + epics.reduce((s, e) => s + ((e.tasks || []).length || e.task_count || 0), 0);
+                }
+                return sum + (p.tasks_total || p.task_count || 0);
+            }, 0);
+        }
+
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        set('active-projects', active);
+        set('total-epics', totalEpics);
+        set('total-tasks', totalTasks);
+    }
+
+    function updateProjectCards(projects) {
+        const container = document.getElementById('projects-container');
+        if (!container) return;
+        container.innerHTML = '';
+
+        if (!projects || projects.length === 0) {
+            container.innerHTML = '<div class="empty-state">No projects found</div>';
+            return;
+        }
+
+        // Define status group order: active work first, completed last
+        const inProgressStatuses = ['in_progress', 'in-progress'];
+        const activeStatuses = ['active', 'executing', 'researching', 'running'];
+        const completedStatuses = ['completed', 'done', 'graduated', 'shipped'];
+        const planningStatuses = ['proposed', 'planning', 'draft', 'design'];
+        const pendingStatuses = ['pending', 'backlog', 'watching', 'submitted', 'queued', 'muted', 'on_hold', 'on-hold'];
+        const cancelledStatuses = ['cancelled', 'declined', 'failed', 'blocked'];
+
+        const groups = [
+            { label: 'In Progress', statuses: inProgressStatuses, items: [] },
+            { label: 'Active', statuses: activeStatuses, items: [] },
+            { label: 'Planning', statuses: planningStatuses, items: [] },
+            { label: 'Pending', statuses: pendingStatuses, items: [] },
+            { label: 'Cancelled', statuses: cancelledStatuses, items: [] },
+            { label: 'Completed', statuses: completedStatuses, items: [] },
+        ];
+        const used = new Set();
+
+        // Sort projects into groups
+        projects.forEach(project => {
+            const status = String(project.status || project.project_status || 'pending').toLowerCase();
+            for (const group of groups) {
+                if (group.statuses.includes(status)) {
+                    group.items.push(project);
+                    used.add(project);
+                    break;
+                }
+            }
+        });
+
+        // Any projects not matched go into a catch-all "Other" group before Completed
+        const unmatched = projects.filter(p => !used.has(p));
+        if (unmatched.length > 0) {
+            groups.splice(groups.length - 1, 0, { label: 'Other', statuses: [], items: unmatched });
+        }
+
+        // Render each non-empty group with a heading
+        groups.forEach(group => {
+            if (group.items.length === 0) return;
+
+            const heading = document.createElement('h3');
+            heading.className = 'status-group-heading';
+            heading.textContent = `${group.label} (${group.items.length})`;
+            container.appendChild(heading);
+
+            const grid = document.createElement('div');
+            grid.className = 'projects-grid';
+            group.items.forEach(project => {
+                grid.appendChild(createProjectCard(project));
+            });
+            container.appendChild(grid);
+        });
+    }
+
+    function createProjectCard(project) {
+        const card = document.createElement('div');
+        card.className = 'project-card';
+
+        const status = String(project.status || project.project_status || 'pending').toLowerCase();
+        const statusInfo = getStatusInfo(status);
+        const pattern = project.pattern || project.pattern_type || project.type || '—';
+        const epics = project.epics || project.epic_list || [];
+        const epicsTotal = Array.isArray(epics) ? epics.length : (project.epics_total || project.epic_count || 0);
+        const epicsCompleted = Array.isArray(epics)
+            ? epics.filter(e => ['completed', 'done', 'graduated'].includes(String(e.status || '').toLowerCase())).length
+            : (project.epics_completed || 0);
+        const pct = epicsTotal > 0 ? Math.round((epicsCompleted / epicsTotal) * 100) : 0;
+        const startDate = project.start_date || project.started_at || '—';
+        const targetDate = project.target_date || project.due_date || project.end_date || '—';
+        const desc = project.description || project.project_description || '';
+        const pid = project.id || project.project_id || project.project_name;
+
+        card.innerHTML = `
+            <div class="card-header">
+                <div class="title-row">
+                    <h3 class="card-name">${escapeHtml(project.project_name || project.name || 'Untitled Project')}</h3>
+                    <span class="status-badge ${statusInfo.cls}">${statusInfo.label}</span>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="info-grid">
+                    <div class="info-item"><strong>Pattern:</strong> ${escapeHtml(String(pattern))}</div>
+                    <div class="info-item"><strong>Epics:</strong> ${epicsTotal}</div>
+                    <div class="info-item"><strong>Start:</strong> ${escapeHtml(String(startDate))}</div>
+                    <div class="info-item"><strong>Target:</strong> ${escapeHtml(String(targetDate))}</div>
+                </div>
+                <div class="progress-bar-wrap">
+                    <div class="progress-bar-track">
+                        <div class="progress-bar-fill" style="width:${pct}%"></div>
+                    </div>
+                    <span class="progress-label">${epicsCompleted}/${epicsTotal} epics · ${pct}%</span>
+                </div>
+                ${desc ? `<p class="card-desc">${escapeHtml(truncate(desc, 160))}</p>` : ''}
+                <button class="btn-details" onclick="showProjectDetail('${escapeAttr(String(pid))}')">View Details</button>
+            </div>
+        `;
+        return card;
+    }
+
+    // ---------- Drill-down modals ----------
+
+    function showProjectDetail(projectId) {
+        const project = pipelineData.projects.find(p => String(p.id || p.project_id || p.project_name) === String(projectId));
+        if (!project) {
+            openModal('<p class="empty-state">Project not found.</p>');
+            return;
+        }
+        const epics = project.epics || project.epic_list || [];
+        const epicsTotal = Array.isArray(epics) ? epics.length : (project.epics_total || 0);
+        const epicsCompleted = Array.isArray(epics)
+            ? epics.filter(e => ['completed', 'done', 'graduated'].includes(String(e.status || '').toLowerCase())).length
+            : (project.epics_completed || 0);
+
+        let html = `
+            <div class="modal-header">
+                <h2>${escapeHtml(project.project_name || project.name || 'Project')}</h2>
+                <button class="modal-close" onclick="closeModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="modal-meta">
+                    <span class="status-badge ${getStatusInfo(String(project.status || '').toLowerCase()).cls}">${escapeHtml(String(project.status || 'pending'))}</span>
+                    <span class="modal-meta-item"><strong>Pattern:</strong> ${escapeHtml(String(project.pattern || project.pattern_type || '—'))}</span>
+                    <span class="modal-meta-item"><strong>Start:</strong> ${escapeHtml(String(project.start_date || '—'))}</span>
+                    <span class="modal-meta-item"><strong>Target:</strong> ${escapeHtml(String(project.target_date || '—'))}</span>
+                </div>
+                ${project.description ? `<p class="modal-desc">${escapeHtml(project.description)}</p>` : ''}
+                <div class="modal-progress">
+                    <div class="progress-bar-track">
+                        <div class="progress-bar-fill" style="width:${epicsTotal ? Math.round(epicsCompleted/epicsTotal*100) : 0}%"></div>
+                    </div>
+                    <span class="progress-label">${epicsCompleted}/${epicsTotal} epics complete</span>
+                </div>
+                <h3 class="section-heading">Epics</h3>
+                ${renderEpicsList(epics)}
+            </div>
+        `;
+        openModal(html);
+    }
+
+    function renderEpicsList(epics) {
+        if (!Array.isArray(epics) || epics.length === 0) {
+            return '<p class="empty-state">No epics defined.</p>';
+        }
+        return '<div class="epic-list">' + epics.map((epic, i) => {
+            const eStatus = String(epic.status || 'pending').toLowerCase();
+            const statusInfo = getStatusInfo(eStatus);
+            const tasks = epic.tasks || epic.task_list || [];
+            const tasksHtml = Array.isArray(tasks) && tasks.length > 0
+                ? `<div class="task-list">
+                    ${tasks.map(t => {
+                        const tStatus = String(t.status || 'pending').toLowerCase();
+                        const tInfo = getStatusInfo(tStatus);
+                        return `<div class="task-item">
+                            <span class="task-dot ${tInfo.cls}"></span>
+                            <span class="task-name">${escapeHtml(t.task_name || t.name || t.title || t.task || 'Task')}</span>
+                            <span class="status-badge ${tInfo.cls} small">${tInfo.label}</span>
+                        </div>`;
+                    }).join('')}
+                   </div>`
+                : '';
+            return `
+                <div class="epic-item">
+                    <div class="epic-header" onclick="this.parentElement.classList.toggle('expanded')">
+                        <span class="epic-dot ${statusInfo.cls}"></span>
+                        <span class="epic-title">${escapeHtml(epic.name || epic.title || epic.epic_name || 'Epic ' + (i+1))}</span>
+                        <span class="status-badge ${statusInfo.cls} small">${statusInfo.label}</span>
+                        <span class="epic-toggle">${tasksHtml ? '▾' : ''}</span>
+                    </div>
+                    ${tasksHtml}
+                </div>
+            `;
+        }).join('') + '</div>';
+    }
+
+    // ---------- Modal plumbing ----------
+
+    function openModal(html) {
+        let overlay = document.getElementById('modal-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'modal-overlay';
+            overlay.className = 'modal-overlay';
+            overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+            document.body.appendChild(overlay);
+        }
+        const modal = document.createElement('div');
+        modal.className = 'modal';
+        modal.innerHTML = html;
+        overlay.innerHTML = '';
+        overlay.appendChild(modal);
+        overlay.style.display = 'flex';
+        document.addEventListener('keydown', escCloseModal);
+    }
+
+    function closeModal() {
+        const overlay = document.getElementById('modal-overlay');
+        if (overlay) overlay.style.display = 'none';
+        document.removeEventListener('keydown', escCloseModal);
+    }
+
+    function escCloseModal(e) { if (e.key === 'Escape') closeModal(); }
+
+    // ---------- Helpers ----------
+
+    function getStatusInfo(status) {
+        const s = String(status || '').toLowerCase();
+        const green  = ['completed', 'done', 'graduated', 'healthy', 'resolved', 'shipped'];
+        const orange = ['in_progress', 'active', 'executing', 'researching', 'in-progress', 'running'];
+        const gray   = ['pending', 'backlog', 'watching', 'submitted', 'queued', 'muted', 'on_hold', 'on-hold'];
+        const yellow = ['proposed', 'planning', 'draft', 'design'];
+        const red    = ['cancelled', 'declined', 'failed', 'blocked', 'critical', 'error'];
+
+        if (green.includes(s))  return { cls: 'st-green',  label: cap(s) };
+        if (orange.includes(s)) return { cls: 'st-orange', label: cap(s) };
+        if (gray.includes(s))   return { cls: 'st-gray',   label: cap(s) };
+        if (yellow.includes(s)) return { cls: 'st-yellow', label: cap(s) };
+        if (red.includes(s))    return { cls: 'st-red',    label: cap(s) };
+        return { cls: 'st-gray', label: cap(s || 'pending') };
+    }
+
+    function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
+    function truncate(s, n) { return s.length > n ? s.slice(0, n) + '…' : s; }
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function escapeAttr(s) { return escapeHtml(s).replace(/`/g, ''); }
+    function humanizeKey(k) {
+        return String(k).replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b\w/g, c => c.toUpperCase());
+    }
+
+    function updateConnectionStatus(connected) {
+        let indicator = document.getElementById('connection-indicator');
+        if (!indicator) {
+            indicator = document.createElement('span');
+            indicator.id = 'connection-indicator';
+            indicator.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:10px;vertical-align:middle;';
+            const header = document.querySelector('.header h1');
+            if (header) header.appendChild(indicator);
+        }
+        indicator.style.background = connected ? '#44ff44' : '#ff4444';
+        indicator.style.boxShadow = connected ? '0 0 6px #44ff44' : '0 0 6px #ff4444';
+        indicator.title = connected ? 'Live polling active' : 'Connection lost';
+    }
+
+    function startPolling() {
+        fetchPipeline();
+        pollTimer = setInterval(fetchPipeline, POLL_INTERVAL);
+    }
+
+    function stopPolling() {
+        if (pollTimer) clearInterval(pollTimer);
+    }
+
+    document.addEventListener('DOMContentLoaded', startPolling);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopPolling();
+        else startPolling();
+    });
+
+    // Collapsible subheadings — delegated click handler
+    document.addEventListener('click', (e) => {
+        if (e.target.classList.contains('status-group-heading')) {
+            e.target.classList.toggle('collapsed');
+        }
+    });
+    </script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0d1117;
+            color: #c9d1d9;
+            line-height: 1.6;
+            padding: 20px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #161b22;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+        }
+
+        .header h1 {
+            color: #58a6ff;
+            font-size: 2rem;
+            margin-bottom: 10px;
+        }
+
+        .header .subtitle {
+            color: #8b949e;
+            font-size: 1.1rem;
+            margin-bottom: 10px;
+        }
+
+        .header .timestamp {
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+
+        .nav {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .nav a {
+            color: #58a6ff;
+            text-decoration: none;
+            padding: 8px 16px;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            background: #161b22;
+        }
+
+        .nav a:hover {
+            background: #21262d;
+        }
+
+        .summary {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+
+        .summary-card {
+            background: #161b22;
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            text-align: center;
+        }
+
+        .summary-card h3 {
+            font-size: 2rem;
+            color: #58a6ff;
+            margin-bottom: 5px;
+        }
+
+        .summary-card p {
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+
+        /* Sections */
+        .section {
+            margin-bottom: 40px;
+        }
+
+        .section-title {
+            color: #c9d1d9;
+            font-size: 1.3rem;
+            margin-bottom: 15px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #30363d;
+        }
+
+        .section-title .count {
+            color: #8b949e;
+            font-size: 0.9rem;
+            font-weight: normal;
+            margin-left: 8px;
+        }
+
+        /* Project + parking lot grids */
+        .projects-grid,
+        .parking-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
+            gap: 20px;
+        }
+
+        .status-group-heading {
+            color: #e6edf3;
+            font-size: 1.15rem;
+            margin: 24px 0 12px 0;
+            padding-bottom: 6px;
+            border-bottom: 1px solid #30363d;
+            grid-column: 1 / -1;
+            cursor: pointer;
+            user-select: none;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .status-group-heading::before {
+            content: '▾';
+            font-size: 0.9rem;
+            color: #8b949e;
+            transition: transform 0.15s ease;
+            display: inline-block;
+        }
+
+        .status-group-heading.collapsed::before {
+            transform: rotate(-90deg);
+        }
+
+        .status-group-heading.collapsed + * {
+            display: none;
+        }
+
+        .status-group-heading:first-child {
+            margin-top: 0;
+        }
+
+        .project-card,
+        .parking-card {
+            background: #161b22;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .card-header {
+            background: #21262d;
+            padding: 16px 20px;
+            border-bottom: 1px solid #30363d;
+        }
+
+        .title-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .card-name {
+            color: #58a6ff;
+            font-size: 1.15rem;
+            margin: 0;
+            flex: 1;
+            min-width: 0;
+            overflow-wrap: break-word;
+            text-align: center;
+        }
+
+        .park-id {
+            color: #8b949e;
+            font-family: monospace;
+            font-size: 0.85rem;
+            background: #0d1117;
+            padding: 2px 8px;
+            border-radius: 4px;
+            border: 1px solid #30363d;
+        }
+
+        /* Status badges */
+        .status-badge {
+            padding: 4px 12px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+        .status-badge.small { font-size: 0.7rem; padding: 2px 8px; }
+
+        .st-green  { background: #44ff44; color: #000; }
+        .st-orange { background: #ff8800; color: #fff; }
+        .st-yellow { background: #ffcc00; color: #000; }
+        .st-gray   { background: #8b949e; color: #fff; }
+        .st-red    { background: #ff4444; color: #fff; }
+
+        .card-body {
+            padding: 18px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            flex: 1;
+            overflow-wrap: break-word;
+            word-break: normal;
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            gap: 10px;
+        }
+
+        .info-item {
+            color: #c9d1d9;
+            font-size: 0.9rem;
+            overflow-wrap: break-word;
+        }
+
+        .info-item strong {
+            color: #8b949e;
+        }
+
+        /* Progress bar */
+        .progress-bar-wrap {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .progress-bar-track {
+            flex: 1;
+            height: 8px;
+            background: #21262d;
+            border-radius: 4px;
+            border: 1px solid #30363d;
+            overflow: hidden;
+        }
+
+        .progress-bar-fill {
+            height: 100%;
+            background: #58a6ff;
+            transition: width 0.3s ease;
+        }
+
+        .progress-label {
+            color: #8b949e;
+            font-size: 0.8rem;
+            white-space: nowrap;
+        }
+
+        .card-desc {
+            color: #c9d1d9;
+            font-size: 0.9rem;
+            line-height: 1.5;
+            overflow-wrap: break-word;
+        }
+
+        .btn-details {
+            align-self: flex-start;
+            background: #21262d;
+            color: #58a6ff;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            padding: 6px 14px;
+            font-size: 0.9rem;
+            cursor: pointer;
+            margin-top: auto;
+        }
+
+        .btn-details:hover {
+            background: #30363d;
+        }
+
+        .empty-state {
+            color: #8b949e;
+            text-align: center;
+            padding: 40px 20px;
+            font-style: italic;
+            grid-column: 1 / -1;
+        }
+
+        /* ---------- Modal ---------- */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(13, 17, 23, 0.85);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .modal {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            max-width: 800px;
+            width: 100%;
+            max-height: 85vh;
+            overflow-y: auto;
+        }
+
+        .modal-header {
+            position: sticky;
+            top: 0;
+            background: #21262d;
+            padding: 16px 20px;
+            border-bottom: 1px solid #30363d;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            z-index: 1;
+        }
+
+        .modal-header h2 {
+            color: #58a6ff;
+            font-size: 1.2rem;
+            margin: 0;
+            word-break: break-word;
+        }
+
+        .modal-close {
+            background: none;
+            border: none;
+            color: #8b949e;
+            font-size: 1.6rem;
+            cursor: pointer;
+            line-height: 1;
+            padding: 0 6px;
+        }
+        .modal-close:hover { color: #ff4444; }
+
+        .modal-body {
+            padding: 20px;
+        }
+
+        .modal-meta {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 16px;
+        }
+
+        .modal-meta-item {
+            color: #c9d1d9;
+            font-size: 0.9rem;
+        }
+        .modal-meta-item strong { color: #8b949e; }
+
+        .modal-desc {
+            color: #c9d1d9;
+            margin-bottom: 20px;
+            line-height: 1.6;
+        }
+
+        .modal-progress {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 24px;
+        }
+
+        .section-heading {
+            color: #8b949e;
+            font-size: 1rem;
+            margin-bottom: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        /* Epics list */
+        .epic-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .epic-item {
+            background: #21262d;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        .epic-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 14px;
+            cursor: pointer;
+        }
+
+        .epic-dot,
+        .task-dot {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+        .epic-dot.st-green, .task-dot.st-green { background: #44ff44; }
+        .epic-dot.st-orange, .task-dot.st-orange { background: #ff8800; }
+        .epic-dot.st-yellow, .task-dot.st-yellow { background: #ffcc00; }
+        .epic-dot.st-gray, .task-dot.st-gray { background: #8b949e; }
+        .epic-dot.st-red, .task-dot.st-red { background: #ff4444; }
+
+        .epic-title {
+            flex: 1;
+            color: #c9d1d9;
+            font-size: 0.95rem;
+        }
+
+        .epic-toggle {
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+
+        .task-list {
+            padding: 8px 14px 12px 34px;
+            border-top: 1px solid #30363d;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .task-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.88rem;
+        }
+
+        .task-name {
+            flex: 1;
+            color: #c9d1d9;
+        }
+
+        /* Parking lot detail grid */
+        .detail-grid {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .detail-row {
+            background: #21262d;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 10px 14px;
+        }
+
+        .detail-label {
+            color: #8b949e;
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 4px;
+        }
+
+        .detail-value {
+            color: #c9d1d9;
+            font-size: 0.95rem;
+            word-break: break-word;
+        }
+
+        .tag {
+            display: inline-block;
+            background: #161b22;
+            color: #58a6ff;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            padding: 2px 8px;
+            font-size: 0.82rem;
+            margin: 2px 4px 2px 0;
+        }
+
+        .muted { color: #8b949e; }
+
+        .json-pre {
+            background: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            padding: 10px;
+            font-family: monospace;
+            font-size: 0.82rem;
+            color: #c9d1d9;
+            overflow-x: auto;
+            white-space: pre-wrap;
+        }
+
+        footer {
+            text-align: center;
+            padding: 20px;
+            color: #8b949e;
+            font-size: 0.85rem;
+        }
+
+        @media (max-width: 768px) {
+            .projects-grid,
+            .parking-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .summary {
+                grid-template-columns: repeat(2, 1fr);
+            }
+
+            .info-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .title-row {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+
+            .modal {
+                max-height: 90vh;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>📋 Project Pipeline Dashboard</h1>
+        <div class="subtitle">PMOrg projects and epic tracking</div>
+        <div class="timestamp">Last updated: Loading...</div>
+    </div>
+
+    <div class="nav">
+        <a href="/">← Back to Main Dashboard</a>
+    </div>
+
+    <div class="summary">
+        <div class="summary-card">
+            <h3 id="active-projects">—</h3>
+            <p>Active Projects</p>
+        </div>
+        <div class="summary-card">
+            <h3 id="total-epics">—</h3>
+            <p>Total Epics</p>
+        </div>
+        <div class="summary-card">
+            <h3 id="total-tasks">—</h3>
+            <p>Total Tasks</p>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 class="section-title">PMOrg Projects <span class="count" id="projects-count"></span></h2>
+        <div id="projects-container">
+            <div class="empty-state">Loading projects...</div>
+        </div>
+    </div>
+
+    <footer>
+        <p>Project Pipeline Dashboard | PMOrg intake &amp; epic tracking</p>
+        <p>Live polling active — updates every 30 seconds</p>
+    </footer>
+</body>
+</html>

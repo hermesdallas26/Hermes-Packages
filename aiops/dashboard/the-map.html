@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Map — PMOrg Work Tracking</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0d1117; color: #c9d1d9; font-family: -apple-system, system-ui, sans-serif; overflow: hidden; }
+  #map { width: 100vw; height: 100vh; }
+
+  /* ── Top Bar Layout ── */
+  /* Desktop: legend left, search center, stats right — all on one row */
+  /* Mobile: stacked rows — search on top, legend+stats below */
+
+  .legend { position: fixed; top: 10px; left: 10px; background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 12px; font-size: 12px; z-index: 100; max-height: 80vh; overflow-y: auto; }
+  .legend h3 { color: #58a6ff; margin-bottom: 8px; font-size: 13px; }
+  .legend h4 { color: #8b949e; margin: 8px 0 4px; font-size: 11px; text-transform: uppercase; }
+  .legend-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+  .legend-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+  .legend-line { width: 20px; height: 3px; flex-shrink: 0; background: #58a6ff; }
+  .legend-line.dashed { background: transparent; border-top: 2px dashed #6e7681; height: 0; }
+
+  .detail-panel { position: fixed; top: 50%; right: 20px; transform: translateY(-50%); width: 380px; max-height: 75vh; overflow-y: auto; background: #161b22; border: 1px solid #58a6ff; border-radius: 12px; padding: 20px; z-index: 200; display: none; box-shadow: 0 8px 32px rgba(0,0,0,0.5); }
+  .detail-panel.visible { display: block; }
+  .detail-panel h2 { color: #58a6ff; font-size: 16px; margin-bottom: 12px; padding-right: 24px; }
+  .detail-panel .row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #21262d; font-size: 13px; }
+  .detail-panel .row .label { color: #8b949e; flex-shrink: 0; }
+  .detail-panel .row .value { color: #c9d1d9; text-align: right; max-width: 220px; word-break: break-word; }
+  .detail-panel .close { position: absolute; top: 12px; right: 16px; cursor: pointer; color: #8b949e; font-size: 20px; }
+  .detail-panel .close:hover { color: #f85149; }
+  .detail-panel .task-list { margin-top: 8px; }
+  .detail-panel .task-item { padding: 4px 0; font-size: 12px; color: #8b949e; }
+  .detail-panel .task-item .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+  .stats { position: fixed; top: 10px; right: 10px; background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 8px 16px; font-size: 13px; z-index: 100; }
+  .stats .stat { display: inline-block; margin-right: 16px; }
+  .stats .stat .num { color: #58a6ff; font-weight: 700; }
+
+  .conn-indicator { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); background: #161b22; border: 1px solid #30363d; border-radius: 16px; padding: 4px 12px; font-size: 11px; z-index: 100; }
+  .conn-indicator .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .conn-indicator .dot.live { background: #3fb950; }
+  .conn-indicator .dot.polling { background: #d29922; }
+  .conn-indicator .dot.offline { background: #f85149; }
+
+  /* ── Search Bar ── */
+  .search-bar { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 150; display: flex; align-items: center; gap: 8px; }
+  .search-bar input { background: #161b22; border: 1px solid #30363d; border-radius: 16px; padding: 6px 16px; color: #c9d1d9; font-size: 13px; width: 280px; outline: none; }
+  .search-bar input:focus { border-color: #58a6ff; }
+  .search-bar input::placeholder { color: #484f58; }
+  .search-bar .search-count { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 4px 10px; font-size: 11px; color: #8b949e; white-space: nowrap; }
+
+  /* ── Legend Toggle (mobile) ── */
+  .legend-toggle { display: none; position: fixed; top: 10px; left: 10px; background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 8px 14px; color: #58a6ff; font-size: 13px; font-weight: 600; cursor: pointer; z-index: 100; }
+  .legend-toggle:hover { border-color: #58a6ff; }
+
+  .hub-circle { fill: #1f6feb; stroke: #58a6ff; stroke-width: 2; cursor: pointer; }
+  .hub-text { fill: #fff; font-size: 11px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+  .project-line { stroke: #58a6ff; stroke-width: 3; stroke-linecap: round; }
+  .parking-line { stroke: #6e7681; stroke-width: 1.5; stroke-dasharray: 5,3; }
+  .epic-point { cursor: pointer; stroke: #0d1117; stroke-width: 1.5; transition: r 0.2s; }
+  .epic-point:hover { stroke: #fff; stroke-width: 2; }
+  .worker-circle { cursor: pointer; stroke: #0d1117; stroke-width: 2; transition: all 0.5s ease; }
+  .worker-label { fill: #c9d1d9; font-size: 9px; text-anchor: middle; pointer-events: none; }
+  .queue-badge { fill: #f85149; stroke: #fff; stroke-width: 1; }
+  .queue-badge-text { fill: #fff; font-size: 9px; font-weight: 700; text-anchor: middle; }
+  .dimmed { opacity: 0.15; transition: opacity 0.3s; }
+  .highlighted { opacity: 1; }
+  .search-highlight { filter: drop-shadow(0 0 6px #58a6ff); }
+  .label-hidden { display: none; }
+  .project-label { fill: #8b949e; font-size: 9px; pointer-events: none; }
+  .parking-label { fill: #6e7681; font-size: 8px; pointer-events: none; font-style: italic; }
+  .empty-msg { fill: #484f58; font-size: 11px; text-anchor: middle; }
+
+  /* ═══ Mobile Responsive (< 768px) ═══ */
+  @media (max-width: 768px) {
+    /* Search bar: full width minus margins, fixed at very top */
+    .search-bar { top: 6px; left: 10px; right: 10px; transform: none; width: calc(100vw - 20px); }
+    .search-bar input { width: 100%; font-size: 16px; padding: 8px 14px; } /* 16px prevents iOS zoom */
+
+    /* Stats bar: below search bar, right-aligned, compact */
+    .stats { top: 50px; right: 10px; padding: 4px 10px; font-size: 11px; }
+    .stats .stat { margin-right: 8px; }
+
+    /* Connection indicator: below stats, centered */
+    .conn-indicator { top: 50px; left: 10px; transform: none; font-size: 10px; }
+
+    /* Legend: hidden by default, toggled by button */
+    .legend-toggle { display: block; top: 80px; }
+    .legend { display: none; top: 115px; left: 10px; right: 10px; max-height: 50vh; font-size: 11px; }
+    .legend.expanded { display: block; }
+
+    /* Detail panel: full width at bottom */
+    .detail-panel { top: auto; bottom: 10px; right: 10px; left: 10px; transform: none; width: auto; max-height: 50vh; }
+
+    /* Smaller hub text on mobile */
+    .hub-text { font-size: 9px; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="search-bar">
+  <input type="text" id="searchInput" placeholder="Search projects, parking lot items, epics…" oninput="onSearch()">
+  <span class="search-count" id="searchCount"></span>
+</div>
+<div class="legend-toggle" id="legendToggle" onclick="toggleLegend()">☰ Legend</div>
+<div class="legend" id="legend">
+  <h3>The Map <a href="/roadmap" style="float:right; font-size:11px; font-weight:400; color:#58a6ff; text-decoration:none;">Roadmap →</a></h3>
+  <h4>Epic Status</h4>
+  <div class="legend-row"><div class="legend-dot" style="background:#3fb950"></div> Completed</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#d29922"></div> In Progress</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#a0a8b0"></div> Pending</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#f85149"></div> Blocked</div>
+  <h4>Lines</h4>
+  <div class="legend-row"><div class="legend-line"></div> Project</div>
+  <div class="legend-row"><div class="legend-line dashed"></div> Parking Lot</div>
+  <h4>Workers</h4>
+  <div class="legend-row"><div class="legend-dot" style="background:#0066cc"></div> Dallas</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#2dd4bf"></div> SI</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#6f42c1"></div> Subagent</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#db61a2"></div> External</div>
+  <h4>Badges</h4>
+  <div class="legend-row"><span style="font-size:14px">🤖</span> Autonomous (pre-approved for unattended execution)</div>
+</div>
+<div class="stats" id="stats"></div>
+<div class="conn-indicator" id="connIndicator"><span class="dot live" id="connDot"></span><span id="connText">Live</span></div>
+<div class="detail-panel" id="detailPanel">
+  <span class="close" onclick="closePanel()">&times;</span>
+  <h2 id="panelTitle"></h2>
+  <div id="panelContent"></div>
+</div>
+
+<script>
+// ═══ Config ═══
+// Use dynamic dimensions that recalculate on resize
+let W = window.innerWidth, H = window.innerHeight;
+let CX = W / 2, CY = H / 2 - 20;
+const HUB_R = 42;
+const LINE_START = HUB_R + 12;
+const POINT_R = 5;
+const WORKER_R = 10;
+
+function recalcDimensions() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  CX = W / 2;
+  CY = H / 2 - 20;
+  // Update SVG size
+  svg.attr("width", W).attr("height", H);
+}
+
+const STATUS_COLORS = {
+  completed: "#3fb950", done: "#3fb950",
+  in_progress: "#d29922", started: "#d29922",
+  pending: "#a0a8b0", backlog: "#a0a8b0",
+  blocked: "#f85149",
+  proposed: "#a0a8b0",
+};
+
+const AGENT_COLORS = {
+  "hermes-node": "#0066cc",
+  "hermes-si": "#2dd4bf",  // teal — no longer clashes with completed green
+};
+
+const DEFAULT_AGENT_COLOR = "#6f42c1"; // subagents — purple
+const EXTERNAL_AGENT_COLOR = "#db61a2"; // external — pink/magenta (distinct from all status+agent colors)
+
+// ═══ Lifecycle Rules ═══
+const HIDDEN_STATUSES = ["cancelled", "archived", "deleted"];
+const COMPLETED_TTL_DAYS = 3; // completed projects show for 3 days then hide
+const MIN_POINT_SPACING = 28; // min px between epic point centers
+const POINT_PADDING = 20; // padding from line start and end to first/last point
+
+// ═══ SVG Setup ═══
+const svg = d3.select("#map").append("svg").attr("width", W).attr("height", H);
+const g = svg.append("g");
+const zoom = d3.zoom().scaleExtent([0.2, 8]).on("zoom", e => {
+  g.attr("transform", e.transform);
+  updateLabelVisibility(e.transform.k);
+});
+svg.call(zoom);
+
+// Handle window resize — recalculate dimensions and re-render
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    recalcDimensions();
+    if (mapData) updateMap(mapData);
+  }, 200);
+});
+
+let mapData = null;
+let lineElements = []; // Store line metadata for hit-testing
+
+// ═══ Data Loading ═══
+async function loadData() {
+  try {
+    // Try SSE first
+    const response = await fetch('/api/the-map');
+    if (response.ok) {
+      const data = await response.json();
+      updateMap(data);
+      connectSSE();
+      return;
+    }
+  } catch (e) { /* fall through to file */ }
+
+  // Fallback: load the-map.json directly
+  try {
+    const response = await fetch('data/the-map.json');
+    const data = await response.json();
+    updateMap(data);
+    setConnStatus('polling', 'Polling (60s)');
+    // Start polling fallback
+    setInterval(async () => {
+      try {
+        const r = await fetch('data/the-map.json?t=' + Date.now());
+        const d = await r.json();
+        updateMap(d);
+      } catch (e) { setConnStatus('offline', 'Offline'); }
+    }, 60000);
+  } catch (e) {
+    setConnStatus('offline', 'No data');
+  }
+}
+
+function connectSSE() {
+  try {
+    const source = new EventSource('/api/the-map/stream');
+    source.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+      updateMap(data);
+      setConnStatus('live', 'Live');
+    };
+    source.onerror = () => {
+      setConnStatus('polling', 'Polling (60s)');
+      source.close();
+      // Start polling
+      setInterval(async () => {
+        try {
+          const r = await fetch('data/the-map.json?t=' + Date.now());
+          const d = await r.json();
+          updateMap(d);
+        } catch (e) { setConnStatus('offline', 'Offline'); }
+      }, 60000);
+    };
+  } catch (e) {
+    setConnStatus('polling', 'Polling (60s)');
+  }
+}
+
+function setConnStatus(status, text) {
+  const dot = document.getElementById('connDot');
+  const txt = document.getElementById('connText');
+  dot.className = 'dot ' + status;
+  txt.textContent = text;
+}
+
+// ═══ Render ═══
+function updateMap(data) {
+  // Recalculate dimensions in case of mobile address bar changes
+  recalcDimensions();
+  const LINE_LENGTH = Math.min(W, H) * 0.38;
+  mapData = data;
+  g.selectAll("*").remove();
+  lineElements = [];
+
+  const hub = data.hub || {};
+  const projects = data.projects || [];
+  const parkingLot = data.parking_lot || [];
+  const agents = data.agents || [];
+  const queue = data.queue || { waiting_room: [] };
+
+  // ── Lifecycle Filtering ──
+  // Remove cancelled/archived/deleted immediately.
+  // Show completed projects for COMPLETED_TTL_DAYS then hide.
+  // Items without a completed_at date are hidden immediately (the bridge
+  // populates completed_at for newly-completed items so they get their
+  // 3-day grace period; legacy items without dates are cleared on next render).
+  const now = Date.now();
+  const isCompletedStatus = (s) => {
+    // Exact-match only — the parking lot status vocabulary is a clean enum:
+    // Idea, Backlog, In Progress, Completed, Discontinued
+    return s === 'Completed' || s === 'Discontinued';
+  };
+  const completedAgeDays = (item) => {
+    const d = item.completed_at || item.updated_at;
+    if (!d) return Infinity; // no date = treat as expired (hide immediately)
+    const t = new Date(d).getTime();
+    if (isNaN(t)) return Infinity;
+    return (now - t) / (1000 * 60 * 60 * 24);
+  };
+  const visibleProjects = projects.filter(p => {
+    if (HIDDEN_STATUSES.includes(p.status)) return false;
+    if (p.status === 'completed') {
+      if (completedAgeDays(p) > COMPLETED_TTL_DAYS) return false;
+    }
+    return true;
+  });
+  // Apply the same lifecycle filter to parking lot items using the clean
+  // status vocabulary. 'Completed' hides after TTL; 'Discontinued' hides
+  // immediately (no grace period).
+  const visibleParkingLot = parkingLot.filter(p => {
+    if (HIDDEN_STATUSES.includes(p.status)) return false;
+    if (p.status === 'Discontinued') return false; // always hidden
+    if (p.status === 'Completed') {
+      if (completedAgeDays(p) > COMPLETED_TTL_DAYS) return false;
+    }
+    return true;
+  });
+  const totalLines = visibleProjects.length + visibleParkingLot.length;
+
+  // ── Hub ──
+  const hubG = g.append("g").attr("class", "hub");
+  hubG.append("circle").attr("class", "hub-circle").attr("cx", CX).attr("cy", CY).attr("r", HUB_R);
+  hubG.append("text").attr("class", "hub-text").attr("x", CX).attr("y", CY - 5).text("PMOrg");
+  hubG.append("text").attr("class", "hub-text").attr("x", CX).attr("y", CY + 8).style("font-size", "8px").text(`${hub.total_projects || 0} projects`);
+  hubG.append("text").attr("class", "hub-text").attr("x", CX).attr("y", CY + 20).style("font-size", "7px").style("opacity", 0.7).text(`${visibleParkingLot.length} parking lot`);
+  hubG.on("click", () => showPanel("PMOrg System", {
+    "Projects": hub.total_projects || 0,
+    "Epics": hub.total_epics || 0,
+    "Agents": hub.total_agents || 0,
+    "Queued Items": (queue.waiting_room || []).length,
+    "Generated": data.generated_at || data.bridge_generated_at || "?",
+  }));
+
+  // ── Project + Parking Lot Lines ──
+  const allItems = [];
+  visibleProjects.forEach((p, i) => allItems.push({ type: 'project', data: p, idx: i }));
+  visibleParkingLot.forEach((p, i) => allItems.push({ type: 'parking', data: p, idx: i + visibleProjects.length }));
+
+  allItems.forEach((item, i) => {
+    const angle = (i / allItems.length) * Math.PI * 2 - Math.PI / 2;
+    const epicCount = item.type === 'project' && item.data.epics ? item.data.epics.length : 0;
+    // Dynamic line length: extend line if there are many epics to maintain MIN_POINT_SPACING
+    // Base length is LINE_LENGTH; if epics need more space, extend proportionally
+    let lineLen;
+    if (item.type === 'parking') {
+      lineLen = LINE_LENGTH * 0.65;
+    } else if (epicCount > 1) {
+      // Required length = POINT_PADDING + (epicCount - 1) * MIN_POINT_SPACING + POINT_PADDING
+      const requiredLen = POINT_PADDING * 2 + (epicCount - 1) * MIN_POINT_SPACING;
+      lineLen = Math.max(LINE_LENGTH, requiredLen);
+    } else {
+      lineLen = LINE_LENGTH;
+    }
+    const x1 = CX + Math.cos(angle) * LINE_START;
+    const y1 = CY + Math.sin(angle) * LINE_START;
+    const x2 = CX + Math.cos(angle) * (LINE_START + lineLen);
+    const y2 = CY + Math.sin(angle) * (LINE_START + lineLen);
+
+    const lineG = g.append("g").attr("class", "line-group").attr("data-id", item.data.project_id || item.data.id).attr("data-type", item.type);
+
+    lineG.append("line")
+      .attr("class", item.type === 'project' ? "project-line" : "parking-line")
+      .attr("x1", x1).attr("y1", y1).attr("x2", x2).attr("y2", y2)
+      .style("opacity", item.type === 'project' && item.data.status === 'completed' ? 0.4 : 1);
+
+    // Label — positioned as a continuation of the line's path outward
+    // Text starts at line end + small gap, extends in the same direction as the line
+    const labelGap = 8; // gap between line end and text
+    const labelX = x2 + Math.cos(angle) * labelGap;
+    const labelY = y2 + Math.sin(angle) * labelGap + 3; // +3 for baseline alignment
+    // Choose text-anchor based on line direction so text extends outward along the line
+    const cosA = Math.cos(angle);
+    let textAnchor;
+    if (cosA > 0.3) {
+      textAnchor = "start";   // line goes right → text extends right
+    } else if (cosA < -0.3) {
+      textAnchor = "end";     // line goes left → text extends left
+    } else {
+      textAnchor = "middle";  // line goes up/down → text centered
+    }
+    const labelEl = lineG.append("text")
+      .attr("class", item.type === 'project' ? "project-label" : "parking-label")
+      .attr("x", labelX).attr("y", labelY)
+      .style("text-anchor", textAnchor)
+      .attr("data-label-angle", angle)
+      .text(function(d) {
+        const name = item.data.project_name || item.data.title;
+        if (hasAutonomousTag(item.data)) return '🤖 ' + truncate(name, 20);
+        return truncate(name, 22);
+      });
+
+    lineElements.push({ id: item.data.project_id || item.data.id, type: item.type, angle, x1, y1, x2, y2, data: item.data });
+
+    // Epic points (only for project lines)
+    if (item.type === 'project' && item.data.epics) {
+      const epics = item.data.epics;
+      const epicCount = epics.length;
+      // Calculate even spacing — always at least MIN_POINT_SPACING apart
+      const usableLen = lineLen - POINT_PADDING * 2;
+      const spacing = epicCount > 1 ? Math.max(MIN_POINT_SPACING, usableLen / (epicCount - 1)) : 0;
+      // Start points at LINE_START + POINT_PADDING
+      const pointsStart = POINT_PADDING;
+
+      epics.forEach((epic, ei) => {
+        // Use even spacing instead of line_position to guarantee minimum distance
+        const offset = epicCount > 1 ? pointsStart + ei * spacing : lineLen / 2;
+        const pos = offset / lineLen;
+        const px = x1 + (x2 - x1) * pos;
+        const py = y1 + (y2 - y1) * pos;
+        const color = STATUS_COLORS[epic.status] || "#6e7681";
+
+        const pointG = lineG.append("g").attr("class", "point-group").attr("data-epic-id", epic.epic_id);
+        pointG.append("circle")
+          .attr("class", "epic-point")
+          .attr("cx", px).attr("cy", py).attr("r", POINT_R)
+          .attr("fill", color)
+          .on("click", (e) => { e.stopPropagation(); showEpicDetail(epic, item.data); });
+
+        // Worker circle if assigned
+        if (epic.assigned_agent_id) {
+          const knownAgent = agents.find(a => a.agent_id === epic.assigned_agent_id);
+          let agentColor = DEFAULT_AGENT_COLOR; // purple for subagents
+          if (AGENT_COLORS[epic.assigned_agent_id]) {
+            agentColor = AGENT_COLORS[epic.assigned_agent_id];
+          } else if (epic.assigned_agent_id.startsWith("hermes-")) {
+            // Known hermes nodes not in the AGENT_COLORS map — treat as external
+            agentColor = EXTERNAL_AGENT_COLOR;
+          }
+          const agent = knownAgent || { agent_id: epic.assigned_agent_id, agent_name: epic.assigned_agent_id, color: agentColor, status: 'unknown' };
+          const offX = Math.cos(angle + Math.PI / 2) * (WORKER_R + 5);
+          const offY = Math.sin(angle + Math.PI / 2) * (WORKER_R + 5);
+          const wx = px + offX, wy = py + offY;
+
+          const workerG = lineG.append("g").attr("class", "worker-group").attr("data-agent-id", agent.agent_id);
+          workerG.append("circle")
+            .attr("class", "worker-circle")
+            .attr("cx", wx).attr("cy", wy).attr("r", WORKER_R)
+            .attr("fill", agent.color || agentColor)
+            .on("click", (e) => { e.stopPropagation(); showWorkerDetail(agent, epic, item.data); });
+
+          workerG.append("text")
+            .attr("class", "worker-label")
+            .attr("x", wx).attr("y", wy - WORKER_R - 3)
+            .text(getInitials(agent.agent_name || agent.agent_id));
+
+          // Queue depth badge
+          if (agent.queue_depth > 0) {
+            const bx = wx + WORKER_R * 0.7, by = wy - WORKER_R * 0.7;
+            workerG.append("circle").attr("class", "queue-badge").attr("cx", bx).attr("cy", by).attr("r", 7);
+            workerG.append("text").attr("class", "queue-badge-text").attr("x", bx).attr("y", by + 3).text(agent.queue_depth);
+          }
+        }
+      });
+    }
+
+    // Line click
+    lineG.on("click", (e) => {
+      e.stopPropagation();
+      if (item.type === 'project') {
+        showProjectDetail(item.data);
+        const parkingSrc = item.data.parking_lot_source;
+        if (parkingSrc) highlightRelationships(item.data.project_id, parkingSrc);
+        else highlightRelationships(item.data.project_id, null);
+      } else {
+        showParkingDetail(item.data);
+        if (item.data.promoted_to_project_id) highlightRelationships(item.data.promoted_to_project_id, item.data.id);
+        else highlightRelationships(null, item.data.id);
+      }
+    });
+  });
+
+  // ── Stats ──
+  document.getElementById("stats").innerHTML = `
+    <span class="stat">Projects: <span class="num">${hub.total_projects || 0}</span></span>
+    <span class="stat">Epics: <span class="num">${hub.total_epics || 0}</span></span>
+    <span class="stat">Agents: <span class="num">${hub.total_agents || 0}</span></span>
+  `;
+
+  // Background click resets
+  svg.on("click", () => {
+    d3.selectAll(".line-group, .point-group, .worker-group, .hub").classed("dimmed", false).classed("highlighted", false);
+    closePanel();
+  });
+
+  // Initialize label visibility at default zoom level
+  updateLabelVisibility(1);
+}
+
+// ═══ Helpers ═══
+function truncate(s, n) { return s && s.length > n ? s.substring(0, n - 1) + "…" : s || ""; }
+function getInitials(name) { return name.split(/[\s-]+/).map(w => w[0] || "").join("").substring(0, 3).toUpperCase(); }
+function hasAutonomousTag(data) { return data && data.tags && data.tags.includes('autonomous'); }
+
+function toggleLegend() {
+  document.getElementById("legend").classList.toggle("expanded");
+}
+
+function highlightRelationships(projectId, parkingId) {
+  d3.selectAll(".line-group").classed("dimmed", false).classed("highlighted", false);
+  if (projectId) {
+    d3.selectAll(".line-group").classed("dimmed", function() { return d3.select(this).attr("data-id") !== projectId; });
+    d3.select(`[data-id="${projectId}"]`).classed("highlighted", true);
+  }
+  if (parkingId) {
+    d3.select(`[data-id="${parkingId}"]`).classed("dimmed", false).classed("highlighted", true);
+  }
+}
+
+// ═══ Detail Panels ═══
+function showPanel(title, rows) {
+  document.getElementById("panelTitle").textContent = title;
+  let html = "";
+  for (const [label, value] of Object.entries(rows)) { html += `<div class="row"><span class="label">${label}</span><span class="value">${value || "—"}</span></div>`; }
+  document.getElementById("panelContent").innerHTML = html;
+  document.getElementById("detailPanel").classList.add("visible");
+}
+function showEpicDetail(epic, proj) {
+  showPanel(epic.epic_name || epic.epic_id, {
+    "Project": proj.project_name, "Epic ID": epic.epic_id,
+    "Status": epic.status, "Assigned": epic.assigned_agent_id || "Unassigned",
+    "Completed": epic.completed_at || "—",
+  });
+}
+function showWorkerDetail(agent, epic, proj) {
+  showPanel(agent.agent_name || agent.agent_id, {
+    "Agent ID": agent.agent_id, "Status": agent.status || "unknown",
+    "Current Epic": epic ? epic.epic_name : "—", "Current Project": proj ? proj.project_name : "—",
+    "Queue Depth": agent.queue_depth || 0, "Last Action": agent.last_action || "—",
+    "Last Heartbeat": agent.last_heartbeat || "—",
+  });
+}
+function showProjectDetail(proj) {
+  const epics = proj.epics || [];
+  const completed = epics.filter(e => e.status === "completed" || e.status === "done").length;
+  showPanel(proj.project_name, {
+    "Project ID": proj.project_id, "Status": proj.status,
+    "Epics": proj.epic_count || epics.length, "Completed": completed,
+    "Completion": `${proj.completion_percent || 0}%`,
+    "Parking Lot Source": proj.parking_lot_source || "None",
+  });
+}
+function showParkingDetail(item) {
+  showPanel(item.title || item.id, {
+    "ID": item.id, "Status": item.status || "—",
+    "Promoted To": item.promoted_to_project_id || "Not yet promoted",
+  });
+}
+function closePanel() { document.getElementById("detailPanel").classList.remove("visible"); }
+
+// ═══ Zoom-Aware Label Visibility ═══
+// When zoomed out (low k), hide some labels to reduce clutter
+// When zoomed in (high k), show all labels
+function updateLabelVisibility(k) {
+  const labels = d3.selectAll(".project-label, .parking-label");
+  if (k < 0.5) {
+    // Very zoomed out — hide parking lot labels, show every other project label
+    labels.classed("label-hidden", function() {
+      const el = d3.select(this);
+      if (el.classed("parking-label")) return true;
+      // Show labels based on their angle — keep top/bottom/left/right visible
+      const angle = parseFloat(el.attr("data-label-angle") || 0);
+      const deg = (angle * 180 / Math.PI + 360) % 360;
+      return (deg % 30) > 15; // show roughly every other label
+    });
+  } else if (k < 1) {
+    // Somewhat zoomed out — show all project labels, hide some parking labels
+    labels.classed("label-hidden", function() {
+      const el = d3.select(this);
+      if (el.classed("parking-label")) {
+        const angle = parseFloat(el.attr("data-label-angle") || 0);
+        const deg = (angle * 180 / Math.PI + 360) % 360;
+        return (deg % 20) > 10;
+      }
+      return false;
+    });
+  } else {
+    // Zoomed in enough — show all labels
+    labels.classed("label-hidden", false);
+  }
+}
+
+// ═══ Search ═══
+function onSearch() {
+  const query = document.getElementById("searchInput").value.trim().toLowerCase();
+  const countEl = document.getElementById("searchCount");
+
+  if (!query) {
+    // Clear search highlighting
+    d3.selectAll(".line-group").classed("dimmed", false).classed("search-highlight", false);
+    d3.selectAll(".point-group").classed("search-highlight", false);
+    countEl.textContent = "";
+    return;
+  }
+
+  let matches = 0;
+  const matchedIds = new Set();
+
+  // Search through all line groups
+  d3.selectAll(".line-group").each(function() {
+    const el = d3.select(this);
+    const elId = el.attr("data-id");
+    const type = el.attr("data-type");
+    // Find the data for this element
+    const lineData = lineElements.find(l => l.id === elId);
+    if (!lineData) return;
+
+    let found = false;
+    const name = (lineData.data.project_name || lineData.data.title || "").toLowerCase();
+    const itemId = (lineData.data.project_id || lineData.data.id || "").toLowerCase();
+    if (name.includes(query) || itemId.includes(query)) found = true;
+
+    // Also search epic names within project lines
+    if (!found && lineData.data.epics) {
+      for (const epic of lineData.data.epics) {
+        if ((epic.epic_name || "").toLowerCase().includes(query)) {
+          found = true;
+          break;
+        }
+      }
+    }
+
+    if (found) {
+      matches++;
+      matchedIds.add(elId);
+      el.classed("dimmed", false).classed("search-highlight", true);
+    } else {
+      el.classed("dimmed", true).classed("search-highlight", false);
+    }
+  });
+
+  countEl.textContent = matches > 0 ? `${matches} match${matches !== 1 ? "es" : ""}` : "No matches";
+}
+
+// ═══ Init ═══
+loadData();
+</script>
+</body>
+</html>

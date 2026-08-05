@@ -1,0 +1,18 @@
+# Hermes Security Council - Scheduled Jobs
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+
+# Daily Security Audit - 09:00
+0 9 * * * cd ~/.hermes/security_council && python3 auditor.py >> logs/auditor_cron.log 2>&1
+
+# Auto-approval queue check - every hour
+0 * * * * cd ~/.hermes/security_council && python3 remediator.py --auto-queue >> logs/auto_remediate.log 2>&1
+
+# Daily Digest Report - 08:00
+0 8 * * * cd ~/.hermes/security_council && python3 archivist.py --daily | telegram-send 2>/dev/null || true
+
+# Weekly Report - Sundays 09:00
+0 9 * * 0 cd ~/.hermes/security_council && python3 archivist.py --weekly >> logs/weekly_report.log 2>&1
+
+# Monthly Compliance Report - 1st of month 10:00
+0 10 1 * * cd ~/.hermes/security_council && python3 archivist.py --compliance >> logs/compliance_report.log 2>&1

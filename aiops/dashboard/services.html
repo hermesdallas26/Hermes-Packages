@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Services - AIOps Dashboard</title>
+    <script>
+    // Live polling for services data
+    const POLL_INTERVAL = 30000; // 30 seconds
+    let pollTimer = null;
+    let lastData = null;
+    
+    async function fetchServices() {
+        try {
+            const response = await fetch('/api/services');
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            updateServicesPage(data);
+            updateConnectionStatus(true);
+            lastData = data;
+        } catch (err) {
+            console.error('Services fetch failed:', err);
+            updateConnectionStatus(false);
+        }
+    }
+    
+    function updateServicesPage(data) {
+        if (!data) return;
+        
+        // Update metadata summary
+        if (data.metadata) {
+            const totalEl = document.getElementById('total-services');
+            const onboardedEl = document.getElementById('onboarded-services');
+            if (totalEl) totalEl.textContent = data.metadata.total_services;
+            if (onboardedEl) onboardedEl.textContent = data.metadata.onboarded_services;
+        }
+        
+        // Update services list
+        if (data.services) {
+            const container = document.getElementById('services-container');
+            if (container) {
+                container.innerHTML = '';
+                data.services.forEach(service => {
+                    const serviceCard = createServiceCard(service);
+                    container.appendChild(serviceCard);
+                });
+            }
+        }
+        
+        // Update timestamp
+        const tsEl = document.querySelector('.timestamp');
+        if (tsEl && data.server_time) {
+            const d = new Date(data.server_time);
+            tsEl.textContent = 'Last updated: ' + d.toLocaleString();
+        }
+    }
+    
+    function createServiceCard(service) {
+        const card = document.createElement('div');
+        card.className = 'service-card';
+        
+        const statusClass = getStatusClass(service.status);
+        const statusText = service.status.charAt(0).toUpperCase() + service.status.slice(1);
+        
+        card.innerHTML = `
+            <div class="service-header">
+                <div class="service-title-row">
+                    <h3 class="service-name">${service.name}</h3>
+                    <span class="status-badge ${statusClass}">${statusText}</span>
+                </div>
+                <p class="service-description">${service.description}</p>
+            </div>
+            <div class="service-body">
+                <div class="service-info-grid">
+                    <div class="info-item">
+                        <strong>Category:</strong> ${service.category.replace('_', ' ')}
+                    </div>
+                    <div class="info-item">
+                        <strong>Owner:</strong> ${service.owner}
+                    </div>
+                    <div class="info-item">
+                        <strong>Phase:</strong> ${service.current_phase || 'N/A'}
+                    </div>
+                    <div class="info-item">
+                        <strong>Progress:</strong> ${service.metrics?.completion_percentage || 0}%
+                    </div>
+                </div>
+                
+                ${service.tech_stack && service.tech_stack.length > 0 ? `
+                <div class="tech-stack">
+                    <strong>Tech Stack:</strong>
+                    <div class="tech-badges">
+                        ${service.tech_stack.map(tech => `<span class="tech-badge">${tech}</span>`).join('')}
+                    </div>
+                </div>
+                ` : ''}
+                
+                <div class="service-links">
+                    ${service.links?.project_index ? `<a href="#" class="service-link" onclick="alert('Project files are local: ${service.links.project_index}')">📋 Project Index</a>` : ''}
+                    ${service.links?.project_status ? `<a href="#" class="service-link" onclick="alert('Project files are local: ${service.links.project_status}')">📊 Status</a>` : ''}
+                    ${service.links?.technical_spec ? `<a href="#" class="service-link" onclick="alert('Project files are local: ${service.links.technical_spec}')">📐 Tech Spec</a>` : ''}
+                    ${service.dashboard_url ? `<a href="${service.dashboard_url}" class="service-link">📈 Dashboard</a>` : ''}
+                    ${service.api_base_url ? `<a href="${service.api_base_url}" class="service-link">🔌 API</a>` : ''}
+                </div>
+                
+                ${service.progress ? `
+                <div class="progress-section">
+                    <h4>Epic Progress</h4>
+                    <div class="progress-items">
+                        ${Object.entries(service.progress).map(([epic, status]) => `
+                            <div class="progress-item">
+                                <span class="epic-name">${epic.replace('_', ' ').toUpperCase()}</span>
+                                <span class="progress-status ${status}">${status.replace('_', ' ')}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+                ` : ''}
+            </div>
+        `;
+        
+        return card;
+    }
+    
+    function getStatusClass(status) {
+        const statusMap = {
+            'development': 'status-dev',
+            'testing': 'status-test', 
+            'production': 'status-prod',
+            'maintenance': 'status-maint',
+            'deprecated': 'status-deprecated'
+        };
+        return statusMap[status] || 'status-unknown';
+    }
+    
+    function updateConnectionStatus(connected) {
+        let indicator = document.getElementById('connection-indicator');
+        if (!indicator) {
+            indicator = document.createElement('span');
+            indicator.id = 'connection-indicator';
+            indicator.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:10px;';
+            const header = document.querySelector('.header h1');
+            if (header) header.appendChild(indicator);
+        }
+        indicator.style.background = connected ? '#44ff44' : '#ff4444';
+        indicator.style.boxShadow = connected ? '0 0 6px #44ff44' : '0 0 6px #ff4444';
+        indicator.title = connected ? 'Live polling active' : 'Connection lost';
+    }
+    
+    function startPolling() {
+        fetchServices();
+        pollTimer = setInterval(fetchServices, POLL_INTERVAL);
+    }
+    
+    function stopPolling() {
+        if (pollTimer) clearInterval(pollTimer);
+    }
+    
+    document.addEventListener('DOMContentLoaded', startPolling);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopPolling();
+        else startPolling();
+    });
+    </script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0d1117;
+            color: #c9d1d9;
+            line-height: 1.6;
+            padding: 20px;
+        }
+        
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #161b22;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+        }
+        
+        .header h1 {
+            color: #58a6ff;
+            font-size: 2rem;
+            margin-bottom: 10px;
+        }
+        
+        .header .subtitle {
+            color: #8b949e;
+            font-size: 1.1rem;
+            margin-bottom: 10px;
+        }
+        
+        .header .timestamp {
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+        
+        .nav {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        
+        .nav a {
+            color: #58a6ff;
+            text-decoration: none;
+            padding: 8px 16px;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            background: #161b22;
+        }
+        
+        .nav a:hover {
+            background: #21262d;
+        }
+        
+        .summary {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+        
+        .summary-card {
+            background: #161b22;
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            text-align: center;
+        }
+        
+        .summary-card h3 {
+            font-size: 2rem;
+            color: #58a6ff;
+            margin-bottom: 5px;
+        }
+        
+        .summary-card p {
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+        
+        .services-container {
+            display: grid;
+            gap: 20px;
+        }
+        
+        .service-card {
+            background: #161b22;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            overflow: hidden;
+        }
+        
+        .service-header {
+            background: #21262d;
+            padding: 20px;
+            border-bottom: 1px solid #30363d;
+        }
+        
+        .service-title-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+        
+        .service-name {
+            color: #58a6ff;
+            font-size: 1.3rem;
+            margin: 0;
+        }
+        
+        .status-badge {
+            padding: 4px 12px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+        
+        .status-dev {
+            background: #ff8800;
+            color: white;
+        }
+        
+        .status-test {
+            background: #ffaa00;
+            color: white;
+        }
+        
+        .status-prod {
+            background: #44ff44;
+            color: black;
+        }
+        
+        .status-maint {
+            background: #8b949e;
+            color: white;
+        }
+        
+        .status-deprecated {
+            background: #ff4444;
+            color: white;
+        }
+        
+        .service-description {
+            color: #c9d1d9;
+            margin: 0;
+        }
+        
+        .service-body {
+            padding: 20px;
+        }
+        
+        .service-info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+        
+        .info-item {
+            color: #c9d1d9;
+            font-size: 0.9rem;
+        }
+        
+        .info-item strong {
+            color: #8b949e;
+        }
+        
+        .tech-stack {
+            margin-bottom: 20px;
+        }
+        
+        .tech-stack strong {
+            color: #8b949e;
+            display: block;
+            margin-bottom: 8px;
+        }
+        
+        .tech-badges {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        
+        .tech-badge {
+            background: #21262d;
+            color: #58a6ff;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            border: 1px solid #30363d;
+        }
+        
+        .service-links {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        
+        .service-link {
+            color: #58a6ff;
+            text-decoration: none;
+            padding: 6px 12px;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            font-size: 0.9rem;
+            background: #21262d;
+        }
+        
+        .service-link:hover {
+            background: #30363d;
+        }
+        
+        .progress-section h4 {
+            color: #8b949e;
+            margin-bottom: 15px;
+        }
+        
+        .progress-items {
+            display: grid;
+            gap: 8px;
+        }
+        
+        .progress-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 12px;
+            background: #21262d;
+            border-radius: 4px;
+            border: 1px solid #30363d;
+        }
+        
+        .epic-name {
+            font-size: 0.9rem;
+            color: #c9d1d9;
+        }
+        
+        .progress-status {
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            padding: 2px 8px;
+            border-radius: 3px;
+        }
+        
+        .progress-status.completed {
+            background: #44ff44;
+            color: black;
+        }
+        
+        .progress-status.in_progress {
+            background: #ff8800;
+            color: white;
+        }
+        
+        .progress-status.planned {
+            background: #8b949e;
+            color: white;
+        }
+        
+        @media (max-width: 768px) {
+            .service-info-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .summary {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            
+            .service-title-row {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 10px;
+            }
+            
+            .service-links {
+                justify-content: center;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🔧 Services Management</h1>
+        <div class="subtitle">Complex code solutions and service registry</div>
+        <div class="timestamp">Last updated: Loading...</div>
+    </div>
+    
+    <div class="nav">
+        <a href="/">← Back to Main Dashboard</a>
+    </div>
+    
+    <div class="summary">
+        <div class="summary-card">
+            <h3 id="total-services">1</h3>
+            <p>Total Services</p>
+        </div>
+        <div class="summary-card">
+            <h3 id="onboarded-services">1</h3>
+            <p>Onboarded</p>
+        </div>
+        <div class="summary-card">
+            <h3>1</h3>
+            <p>In Development</p>
+        </div>
+        <div class="summary-card">
+            <h3>0</h3>
+            <p>Production</p>
+        </div>
+    </div>
+    
+    <div id="services-container" class="services-container">
+        <!-- Services will be populated by JavaScript -->
+    </div>
+    
+    <div style="text-align: center; padding: 20px; color: #8b949e; font-size: 0.85rem;">
+        <p>Services Management System | Complex code solutions (not cron jobs)</p>
+        <p>Live polling active — updates every 30 seconds</p>
+    </div>
+</body>
+</html>

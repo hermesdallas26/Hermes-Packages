@@ -1,0 +1,7 @@
+{
+  "path": "/etc/ufw/ufw.conf",
+  "hash": "REPLACE_WITH_ACTUAL_HASH",
+  "permissions": "644",
+  "owner": "root:root",
+  "created_at": "INSTALL_DATE"
+}

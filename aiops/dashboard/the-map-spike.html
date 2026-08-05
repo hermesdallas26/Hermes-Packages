@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Map — Spike (E1)</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0d1117; color: #c9d1d9; font-family: -apple-system, sans-serif; overflow: hidden; }
+  #map { width: 100vw; height: 100vh; }
+  .legend { position: fixed; top: 10px; left: 10px; background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 12px; font-size: 12px; z-index: 100; }
+  .legend h3 { color: #58a6ff; margin-bottom: 8px; font-size: 13px; }
+  .legend-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+  .legend-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+  .legend-line { width: 20px; height: 3px; flex-shrink: 0; }
+  .legend-line.dashed { border-top: 2px dashed #6e7681; height: 0; }
+  .detail-panel { position: fixed; top: 50%; right: 20px; transform: translateY(-50%); width: 360px; max-height: 70vh; overflow-y: auto; background: #161b22; border: 1px solid #58a6ff; border-radius: 12px; padding: 20px; z-index: 200; display: none; box-shadow: 0 8px 32px rgba(0,0,0,0.5); }
+  .detail-panel.visible { display: block; }
+  .detail-panel h2 { color: #58a6ff; font-size: 16px; margin-bottom: 12px; }
+  .detail-panel .row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #21262d; font-size: 13px; }
+  .detail-panel .row .label { color: #8b949e; }
+  .detail-panel .row .value { color: #c9d1d9; text-align: right; max-width: 200px; }
+  .detail-panel .close { position: absolute; top: 12px; right: 16px; cursor: pointer; color: #8b949e; font-size: 20px; }
+  .detail-panel .close:hover { color: #f85149; }
+  .waiting-room { fill: #161b22; stroke: #30363d; stroke-width: 2; rx: 8; }
+  .waiting-room-label { fill: #8b949e; font-size: 13px; font-weight: 600; }
+  .hub-circle { fill: #1f6feb; stroke: #58a6ff; stroke-width: 2; }
+  .hub-text { fill: #fff; font-size: 11px; font-weight: 700; text-anchor: middle; }
+  .project-line { stroke: #58a6ff; stroke-width: 3; stroke-linecap: round; }
+  .parking-line { stroke: #6e7681; stroke-width: 1.5; stroke-dasharray: 5,3; }
+  .epic-point { cursor: pointer; stroke: #0d1117; stroke-width: 1.5; transition: r 0.2s; }
+  .epic-point:hover { stroke: #fff; stroke-width: 2; }
+  .worker-circle { cursor: pointer; stroke: #0d1117; stroke-width: 2; transition: all 0.3s; }
+  .worker-label { fill: #c9d1d9; font-size: 10px; text-anchor: middle; pointer-events: none; }
+  .queue-badge { fill: #f85149; stroke: #fff; stroke-width: 1; }
+  .queue-badge-text { fill: #fff; font-size: 9px; font-weight: 700; text-anchor: middle; }
+  .dimmed { opacity: 0.15; transition: opacity 0.3s; }
+  .highlighted { opacity: 1; transition: opacity 0.3s; }
+  .project-label { fill: #8b949e; font-size: 10px; text-anchor: start; pointer-events: none; }
+  .stats { position: fixed; top: 10px; right: 10px; background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 8px 16px; font-size: 13px; z-index: 100; }
+  .stats .stat { display: inline-block; margin-right: 16px; }
+  .stats .stat .num { color: #58a6ff; font-weight: 700; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="legend">
+  <h3>The Map — E1 Spike</h3>
+  <div class="legend-row"><div class="legend-dot" style="background:#3fb950"></div> Completed</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#d29922"></div> In Progress</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#6e7681"></div> Pending</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#f85149"></div> Blocked</div>
+  <div class="legend-row"><div class="legend-line" style="background:#58a6ff"></div> Project</div>
+  <div class="legend-row"><div class="legend-line dashed"></div> Parking Lot</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#0066cc"></div> Dallas</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#28a745"></div> SI</div>
+  <div class="legend-row"><div class="legend-dot" style="background:#6f42c1"></div> Subagent</div>
+</div>
+<div class="stats" id="stats"></div>
+<div class="detail-panel" id="detailPanel">
+  <span class="close" onclick="closePanel()">&times;</span>
+  <h2 id="panelTitle"></h2>
+  <div id="panelContent"></div>
+</div>
+
+<script>
+// ═══ Mock Data ═══
+const mockData = {
+  hub: { name: "PMOrg System", total_projects: 12, total_epics: 48, total_agents: 3 },
+  projects: [
+    { project_id: "proj_routing", project_name: "Model Routing Refresh", status: "active", epic_count: 5, completion_percent: 100, epics: [
+      { epic_id: "e0", epic_name: "Tier Classification", status: "completed", line_position: 0.2, assigned_agent_id: "hermes-si" },
+      { epic_id: "e1", epic_name: "Fallback Chains", status: "completed", line_position: 0.4, assigned_agent_id: "hermes-si" },
+      { epic_id: "e2", epic_name: "Config Integration", status: "completed", line_position: 0.6, assigned_agent_id: "hermes-node" },
+      { epic_id: "e3", epic_name: "Budget Alerts", status: "completed", line_position: 0.8, assigned_agent_id: "hermes-si" },
+      { epic_id: "e4", epic_name: "Weekly Cost Report", status: "completed", line_position: 1.0, assigned_agent_id: "hermes-si" },
+    ], parking_lot_source: null },
+    { project_id: "proj_themap", project_name: "The Map Dashboard", status: "active", epic_count: 7, completion_percent: 14, epics: [
+      { epic_id: "tm_e0", epic_name: "E0: PMOrg Prerequisites", status: "completed", line_position: 0.14, assigned_agent_id: "hermes-node" },
+      { epic_id: "tm_e1", epic_name: "E1: D3 Spike", status: "in_progress", line_position: 0.28, assigned_agent_id: "hermes-node" },
+      { epic_id: "tm_e2", epic_name: "E2: Core Rendering", status: "pending", line_position: 0.42, assigned_agent_id: null },
+      { epic_id: "tm_e3", epic_name: "E3: Click Interactions", status: "pending", line_position: 0.56, assigned_agent_id: null },
+      { epic_id: "tm_e4", epic_name: "E4: Waiting Room", status: "pending", line_position: 0.70, assigned_agent_id: null },
+      { epic_id: "tm_e5", epic_name: "E5: Ops Monitoring", status: "pending", line_position: 0.84, assigned_agent_id: null },
+      { epic_id: "tm_e6", epic_name: "E6: Documentation", status: "pending", line_position: 1.0, assigned_agent_id: null },
+    ], parking_lot_source: "PARK-2026-13-07-0003" },
+    { project_id: "proj_audit", project_name: "Monthly Doc Audit", status: "active", epic_count: 6, completion_percent: 50, epics: [
+      { epic_id: "au_e0", epic_name: "Scan Repos", status: "completed", line_position: 0.17, assigned_agent_id: "hermes-si" },
+      { epic_id: "au_e1", epic_name: "Identify Stale Docs", status: "completed", line_position: 0.33, assigned_agent_id: "hermes-si" },
+      { epic_id: "au_e2", epic_name: "Generate Reports", status: "completed", line_position: 0.50, assigned_agent_id: "hermes-si" },
+      { epic_id: "au_e3", epic_name: "Create Issues", status: "in_progress", line_position: 0.67, assigned_agent_id: "subagent-001" },
+      { epic_id: "au_e4", epic_name: "Auto-fix Linting", status: "pending", line_position: 0.83, assigned_agent_id: null },
+      { epic_id: "au_e5", epic_name: "Retro", status: "pending", line_position: 1.0, assigned_agent_id: null },
+    ], parking_lot_source: null },
+    { project_id: "proj_aws", project_name: "AWS Sandbox P3", status: "active", epic_count: 4, completion_percent: 0, epics: [
+      { epic_id: "aw_e0", epic_name: "VPC Setup", status: "pending", line_position: 0.25, assigned_agent_id: null },
+      { epic_id: "aw_e1", epic_name: "IAM Roles", status: "blocked", line_position: 0.50, assigned_agent_id: null },
+      { epic_id: "aw_e2", epic_name: "EC2 Provisioning", status: "pending", line_position: 0.75, assigned_agent_id: null },
+      { epic_id: "aw_e3", epic_name: "Monitoring", status: "pending", line_position: 1.0, assigned_agent_id: null },
+    ], parking_lot_source: null },
+    { project_id: "proj_orch", project_name: "Agent Orchestration", status: "active", epic_count: 8, completion_percent: 75, epics: [
+      { epic_id: "or_e0", epic_name: "Architecture", status: "completed", line_position: 0.12, assigned_agent_id: "hermes-node" },
+      { epic_id: "or_e1", epic_name: "Task Router", status: "completed", line_position: 0.25, assigned_agent_id: "hermes-node" },
+      { epic_id: "or_e2", epic_name: "Subagent Pool", status: "completed", line_position: 0.37, assigned_agent_id: "subagent-001" },
+      { epic_id: "or_e3", epic_name: "Checkpoint Recovery", status: "completed", line_position: 0.50, assigned_agent_id: "hermes-node" },
+      { epic_id: "or_e4", epic_name: "Cost Tracking", status: "completed", line_position: 0.62, assigned_agent_id: "subagent-001" },
+      { epic_id: "or_e5", epic_name: "Multi-node Sync", status: "completed", line_position: 0.75, assigned_agent_id: "hermes-si" },
+      { epic_id: "or_e6", epic_name: "Web Dashboard", status: "in_progress", line_position: 0.87, assigned_agent_id: "hermes-node" },
+      { epic_id: "or_e7", epic_name: "Testing Suite", status: "pending", line_position: 1.0, assigned_agent_id: null },
+    ], parking_lot_source: "PARK-2026-11-07-0001" },
+  ],
+  parking_lot: [
+    { id: "PARK-2026-14-07-0001", title: "Automated SI Code Deployment", status: "watching", promoted_to_project_id: null },
+    { id: "PARK-2026-13-07-0003", title: "The Map Dashboard", status: "executing", promoted_to_project_id: "proj_themap" },
+    { id: "PARK-2026-11-07-0001", title: "Recreate DevOrg on SI", status: "stage2", promoted_to_project_id: "proj_orch" },
+  ],
+  agents: [
+    { agent_id: "hermes-node", agent_name: "Hermes Dallas", color: "#0066cc", status: "active", current_epic_id: "tm_e1", current_project_id: "proj_themap", queue_depth: 2, last_action: "Building E1 D3 spike" },
+    { agent_id: "hermes-si", agent_name: "Hermes SI", color: "#28a745", status: "active", current_epic_id: "au_e3", current_project_id: "proj_audit", queue_depth: 0, last_action: "Creating GitHub issues" },
+    { agent_id: "subagent-001", agent_name: "Research Subagent", color: "#6f42c1", status: "active", current_epic_id: "or_e6", current_project_id: "proj_orch", queue_depth: 0, last_action: "Building web dashboard" },
+  ],
+  queue: {
+    waiting_room: [
+      { item_id: "q1", title: "E2: Core Rendering", priority: "high", assigned_agent_id: "hermes-node", queued_at: "2026-07-14T12:00:00Z" },
+      { item_id: "q2", title: "E3: Click Interactions", priority: "medium", assigned_agent_id: null, queued_at: "2026-07-14T12:00:00Z" },
+    ]
+  }
+};
+
+// ═══ Configuration ═══
+const W = window.innerWidth, H = window.innerHeight;
+const CX = W / 2, CY = H / 2 + 20;
+const HUB_RADIUS = 40;
+const LINE_START = HUB_RADIUS + 10;
+const LINE_LENGTH = Math.min(W, H) * 0.35;
+const POINT_RADIUS = 6;
+const WORKER_RADIUS = 11;
+const WAITING_ROOM_HEIGHT = 80;
+const WAITING_ROOM_Y = H - 100;
+
+const STATUS_COLORS = {
+  completed: "#3fb950",
+  in_progress: "#d29922",
+  pending: "#6e7681",
+  blocked: "#f85149",
+  done: "#3fb950",
+};
+const AGENT_COLORS = {
+  "hermes-node": "#0066cc",
+  "hermes-si": "#28a745",
+  "subagent-001": "#6f42c1",
+};
+
+// ═══ SVG Setup ═══
+const svg = d3.select("#map").append("svg").attr("width", W).attr("height", H);
+const g = svg.append("g"); // for zoom/pan
+
+// Zoom/pan
+const zoom = d3.zoom().scaleExtent([0.3, 3]).on("zoom", (event) => g.attr("transform", event.transform));
+svg.call(zoom);
+
+// ═══ Layout Calculation ═══
+const allLines = [];
+
+// Project lines
+mockData.projects.forEach((proj, i) => {
+  const angle = (i / mockData.projects.length) * Math.PI * 2 - Math.PI / 2;
+  const x1 = CX + Math.cos(angle) * LINE_START;
+  const y1 = CY + Math.sin(angle) * LINE_START;
+  const x2 = CX + Math.cos(angle) * (LINE_START + LINE_LENGTH);
+  const y2 = CY + Math.sin(angle) * (LINE_START + LINE_LENGTH);
+  allLines.push({ type: "project", id: proj.project_id, name: proj.project_name, proj, angle, x1, y1, x2, y2 });
+});
+
+// Parking lot lines (interspersed between projects)
+mockData.parking_lot.forEach((item, i) => {
+  const angle = ((i + mockData.projects.length) / (mockData.projects.length + mockData.parking_lot.length)) * Math.PI * 2 - Math.PI / 2;
+  const x1 = CX + Math.cos(angle) * LINE_START;
+  const y1 = CY + Math.sin(angle) * LINE_START;
+  const x2 = CX + Math.cos(angle) * (LINE_START + LINE_LENGTH * 0.7); // shorter lines
+  const y2 = CY + Math.sin(angle) * (LINE_START + LINE_LENGTH * 0.7);
+  allLines.push({ type: "parking", id: item.id, name: item.title, item, angle, x1, y1, x2, y2 });
+});
+
+// ═══ Render Hub ═══
+const hub = g.append("g").attr("class", "hub");
+hub.append("circle").attr("class", "hub-circle").attr("cx", CX).attr("cy", CY).attr("r", HUB_RADIUS);
+hub.append("text").attr("class", "hub-text").attr("x", CX).attr("y", CY - 4).text("PMOrg");
+hub.append("text").attr("class", "hub-text").attr("x", CX).attr("y", CY + 10).style("font-size", "9px").text(`${mockData.hub.total_projects} projects`);
+
+hub.on("click", () => showPanel("System", {
+  "Projects": mockData.hub.total_projects, "Epics": mockData.hub.total_epics, "Agents": mockData.hub.total_agents,
+  "Active Projects": mockData.projects.filter(p => p.status === "active").length,
+  "Queued Items": mockData.queue.waiting_room.length,
+}));
+
+// ═══ Render Lines (Projects + Parking Lot) ═══
+allLines.forEach(line => {
+  const lineG = g.append("g").attr("class", "line-group").attr("data-id", line.id).attr("data-type", line.type);
+
+  // Draw the line
+  lineG.append("line")
+    .attr("class", line.type === "project" ? "project-line" : "parking-line")
+    .attr("x1", line.x1).attr("y1", line.y1).attr("x2", line.x2).attr("y2", line.y2);
+
+  // Draw project/parking lot label at end of line
+  lineG.append("text")
+    .attr("class", "project-label")
+    .attr("x", line.x2 + (line.type === "project" ? 8 : 6))
+    .attr("y", line.y2 + 4)
+    .style("fill", line.type === "project" ? "#8b949e" : "#6e7681")
+    .style("font-size", line.type === "project" ? "10px" : "9px")
+    .text(line.name.length > 25 ? line.name.substring(0, 23) + "…" : line.name);
+
+  // Draw epic points (only for project lines)
+  if (line.type === "project" && line.proj.epics) {
+    line.proj.epics.forEach(epic => {
+      const px = line.x1 + (line.x2 - line.x1) * epic.line_position;
+      const py = line.y1 + (line.y2 - line.y1) * epic.line_position;
+      const color = STATUS_COLORS[epic.status] || "#6e7681";
+
+      const pointG = lineG.append("g").attr("class", "point-group").attr("data-epic-id", epic.epic_id);
+      pointG.append("circle")
+        .attr("class", "epic-point")
+        .attr("cx", px).attr("cy", py).attr("r", POINT_RADIUS)
+        .attr("fill", color)
+        .on("click", (event) => { event.stopPropagation(); showEpicDetail(epic, line.proj); });
+
+      // Draw worker on this epic if assigned
+      if (epic.assigned_agent_id) {
+        const agent = mockData.agents.find(a => a.agent_id === epic.assigned_agent_id);
+        if (agent) {
+          const offsetX = Math.cos(line.angle + Math.PI / 2) * (WORKER_RADIUS + 4);
+          const offsetY = Math.sin(line.angle + Math.PI / 2) * (WORKER_RADIUS + 4);
+          const wx = px + offsetX, wy = py + offsetY;
+
+          const workerG = lineG.append("g").attr("class", "worker-group").attr("data-agent-id", agent.agent_id);
+          workerG.append("circle")
+            .attr("class", "worker-circle")
+            .attr("cx", wx).attr("cy", wy).attr("r", WORKER_RADIUS)
+            .attr("fill", agent.color)
+            .on("click", (event) => { event.stopPropagation(); showWorkerDetail(agent, epic, line.proj); });
+
+          workerG.append("text")
+            .attr("class", "worker-label")
+            .attr("x", wx).attr("y", wy - WORKER_RADIUS - 4)
+            .text(agent.agent_name.split(" ").map(w => w[0]).join(""));
+
+          // Queue depth badge
+          if (agent.queue_depth > 0) {
+            const badgeX = wx + WORKER_RADIUS * 0.7, badgeY = wy - WORKER_RADIUS * 0.7;
+            workerG.append("circle").attr("class", "queue-badge").attr("cx", badgeX).attr("cy", badgeY).attr("r", 7);
+            workerG.append("text").attr("class", "queue-badge-text").attr("x", badgeX).attr("y", badgeY + 3).text(agent.queue_depth);
+          }
+        }
+      }
+    });
+  }
+
+  // Click handler for line (project or parking lot)
+  lineG.on("click", (event) => {
+    event.stopPropagation();
+    if (line.type === "project") {
+      showProjectDetail(line.proj);
+      highlightRelationships(line.id, line.proj.parking_lot_source);
+    } else {
+      showParkingLotDetail(line.item);
+      const promotedId = line.item.promoted_to_project_id;
+      if (promotedId) highlightRelationships(promotedId, line.id);
+    }
+  });
+});
+
+// ═══ Render Waiting Room ═══
+const wrG = g.append("g").attr("class", "waiting-room-group");
+const wrWidth = Math.min(W * 0.6, 500);
+const wrX = CX - wrWidth / 2;
+wrG.append("rect").attr("class", "waiting-room").attr("x", wrX).attr("y", WAITING_ROOM_Y).attr("width", wrWidth).attr("height", WAITING_ROOM_HEIGHT);
+wrG.append("text").attr("class", "waiting-room-label").attr("x", wrX + 10).attr("y", WAITING_ROOM_Y + 18).text("Waiting Room");
+
+mockData.queue.waiting_room.forEach((item, i) => {
+  const qx = wrX + 30 + i * 60;
+  const qy = WAITING_ROOM_Y + 45;
+  wrG.append("circle")
+    .attr("cx", qx).attr("cy", qy).attr("r", 12)
+    .attr("fill", item.priority === "high" ? "#f85149" : "#d29922")
+    .attr("stroke", "#0d1117").attr("stroke-width", 2)
+    .style("cursor", "pointer")
+    .on("click", () => showQueueItemDetail(item));
+  wrG.append("text")
+    .attr("x", qx).attr("y", qy + 25)
+    .style("fill", "#8b949e").style("font-size", "9px").style("text-anchor", "middle")
+    .text(item.title.length > 15 ? item.title.substring(0, 13) + "…" : item.title);
+});
+
+// ═══ Stats Bar ═══
+document.getElementById("stats").innerHTML = `
+  <span class="stat">Projects: <span class="num">${mockData.hub.total_projects}</span></span>
+  <span class="stat">Epics: <span class="num">${mockData.hub.total_epics}</span></span>
+  <span class="stat">Agents: <span class="num">${mockData.hub.total_agents}</span></span>
+  <span class="stat">Queued: <span class="num">${mockData.queue.waiting_room.length}</span></span>
+`;
+
+// ═══ Dim/Reveal Animation ═══
+function highlightRelationships(projectId, parkingLotId) {
+  d3.selectAll(".line-group, .point-group, .worker-group, .hub").classed("dimmed", false).classed("highlighted", false);
+
+  if (projectId) {
+    d3.selectAll(".line-group").classed("dimmed", function() {
+      return d3.select(this).attr("data-id") !== projectId;
+    });
+    d3.select(`[data-id="${projectId}"]`).classed("highlighted", true);
+  }
+  if (parkingLotId) {
+    d3.selectAll(`[data-id="${parkingLotId}"]`).classed("dimmed", false).classed("highlighted", true);
+  }
+}
+
+// Click on empty space to reset
+svg.on("click", () => {
+  d3.selectAll(".line-group, .point-group, .worker-group, .hub").classed("dimmed", false).classed("highlighted", false);
+  closePanel();
+});
+
+// ═══ Detail Panels ═══
+function showPanel(title, rows) {
+  const panel = document.getElementById("detailPanel");
+  document.getElementById("panelTitle").textContent = title;
+  let html = "";
+  for (const [label, value] of Object.entries(rows)) {
+    html += `<div class="row"><span class="label">${label}</span><span class="value">${value}</span></div>`;
+  }
+  document.getElementById("panelContent").innerHTML = html;
+  panel.classList.add("visible");
+}
+
+function showEpicDetail(epic, proj) {
+  const agent = mockData.agents.find(a => a.agent_id === epic.assigned_agent_id);
+  showPanel(epic.epic_name, {
+    "Project": proj.project_name,
+    "Epic ID": epic.epic_id,
+    "Status": epic.status,
+    "Assigned Agent": agent ? agent.agent_name : "Unassigned",
+    "Line Position": `${(epic.line_position * 100).toFixed(0)}%`,
+    "Completion": epic.status === "completed" ? "Done" : epic.status === "in_progress" ? "In Progress" : "Pending",
+  });
+}
+
+function showWorkerDetail(agent, epic, proj) {
+  showPanel(agent.agent_name, {
+    "Agent ID": agent.agent_id,
+    "Status": agent.status,
+    "Current Epic": epic ? epic.epic_name : "None",
+    "Current Project": proj ? proj.project_name : "None",
+    "Queue Depth": agent.queue_depth,
+    "Last Action": agent.last_action,
+    "Node": agent.agent_id.includes("dallas") ? "Dallas (RPi5)" : agent.agent_id.includes("si") ? "SI (Carbondale)" : "Ephemeral",
+    "Color": `<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${agent.color};vertical-align:middle;"></span> ${agent.color}`,
+  });
+}
+
+function showProjectDetail(proj) {
+  const completed = proj.epics.filter(e => e.status === "completed").length;
+  const inProgress = proj.epics.filter(e => e.status === "in_progress").length;
+  const blocked = proj.epics.filter(e => e.status === "blocked").length;
+  const parkingSource = proj.parking_lot_source ? mockData.parking_lot.find(p => p.id === proj.parking_lot_source) : null;
+  showPanel(proj.project_name, {
+    "Project ID": proj.project_id,
+    "Status": proj.status,
+    "Epics": proj.epic_count,
+    "Completed": completed,
+    "In Progress": inProgress,
+    "Blocked": blocked,
+    "Completion": `${proj.completion_percent}%`,
+    "Parking Lot Source": parkingSource ? parkingSource.title : "None",
+  });
+}
+
+function showParkingLotDetail(item) {
+  showPanel(item.title, {
+    "ID": item.id,
+    "Status": item.status,
+    "Promoted To": item.promoted_to_project_id || "Not yet promoted",
+  });
+}
+
+function showQueueItemDetail(item) {
+  const agent = mockData.agents.find(a => a.agent_id === item.assigned_agent_id);
+  showPanel(item.title, {
+    "Item ID": item.item_id,
+    "Priority": item.priority,
+    "Assigned Agent": agent ? agent.agent_name : "Unassigned",
+    "Queued At": item.queued_at,
+  });
+}
+
+function closePanel() {
+  document.getElementById("detailPanel").classList.remove("visible");
+}
+</script>
+</body>
+</html>

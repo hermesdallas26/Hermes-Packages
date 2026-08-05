@@ -1,0 +1,840 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Parking Lot — AIOps Dashboard</title>
+    <script>
+    // Live polling for parking lot data
+    const POLL_INTERVAL = 30000; // 30 seconds
+    let pollTimer = null;
+    let lastData = null;
+    // Global cache so drill-down modals can look up items by id without refetching
+    let pipelineData = { parking_lot: [], parking_archive: [], raw: {} };
+
+    async function fetchPipeline() {
+        try {
+            const response = await fetch('/api/pipeline');
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            updateParkingPage(data);
+            updateConnectionStatus(true);
+            lastData = data;
+        } catch (err) {
+            console.error('Pipeline fetch failed:', err);
+            updateConnectionStatus(false);
+        }
+    }
+
+    function updateParkingPage(data) {
+        if (!data) return;
+
+        // Normalize the parking lot section out of the pipeline response.
+        // Supports several common shapes from the API:
+        //   - data.parking_lot (array)
+        //   - data.parking_lot.items (nested object with array — pipeline.json shape)
+        //   - data.parking_lot_items (array)
+        //   - data.parkingLot (array)
+        //   - data.parking_lot.archive (nested object with array — pipeline.json shape)
+        const parkingLot = Array.isArray(data.parking_lot) ? data.parking_lot
+                        : Array.isArray(data.parking_lot?.items) ? data.parking_lot.items
+                        : Array.isArray(data.parking_lot_items) ? data.parking_lot_items
+                        : Array.isArray(data.parkingLot) ? data.parkingLot
+                        : [];
+        const parkingArchive = Array.isArray(data.parking_lot?.archive) ? data.parking_lot.archive
+                             : Array.isArray(data.parking_lot?.archived) ? data.parking_lot.archived
+                             : [];
+
+        // Cache for drill-down lookups
+        pipelineData.parking_lot = parkingLot;
+        pipelineData.parking_archive = parkingArchive;
+        pipelineData.raw = data;
+
+        updateParkingSummary({ parking_lot: parkingLot, parking_archive: parkingArchive });
+        updateParkingLotCards(parkingLot);
+
+        // Update timestamp
+        const tsEl = document.querySelector('.timestamp');
+        if (tsEl) {
+            const ts = data.server_time || data.generated_at || data.timestamp || new Date().toISOString();
+            const d = new Date(ts);
+            tsEl.textContent = 'Last updated: ' + (isNaN(d.getTime()) ? ts : d.toLocaleString());
+        }
+    }
+
+    function updateParkingSummary(data) {
+        const parking = data.parking_lot || [];
+        const archive = data.parking_archive || [];
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        set('parking-lot-count', parking.length + archive.length);
+        set('parking-active-count', parking.length);
+        set('parking-archived-count', archive.length);
+    }
+
+    function updateParkingLotCards(items) {
+        const container = document.getElementById('parking-lot-container');
+        if (!container) return;
+        container.innerHTML = '';
+
+        if (!items || items.length === 0) {
+            container.innerHTML = '<div class="empty-state">No parking lot items</div>';
+            return;
+        }
+
+        // Also get archived/graduated items from raw data
+        const rawData = pipelineData.raw || {};
+        const parkingData = rawData.parking_lot || {};
+        const archiveItems = Array.isArray(parkingData.archive) ? parkingData.archive
+                          : Array.isArray(parkingData.archived) ? parkingData.archived
+                          : [];
+
+        // Define status groups — using keyword matching (not exact)
+        const graduatedStatuses = ['graduated', 'completed', 'done', 'shipped'];
+        const researchingStatuses = ['researching', 'research'];
+        const submittedStatuses = ['submitted', 'needs_revision', 'pending'];
+        const watchingStatuses = ['watching', 'on_hold', 'on-hold', 'muted', 'backlog'];
+        const executingStatuses = ['executing', 'in_progress', 'in-progress', 'active', 'running'];
+
+        const groups = [
+            { label: 'Active — Watching', statuses: watchingStatuses, items: [] },
+            { label: 'Executing', statuses: executingStatuses, items: [] },
+            { label: 'Researching', statuses: researchingStatuses, items: [] },
+            { label: 'Submitted / Pending', statuses: submittedStatuses, items: [] },
+            { label: 'Graduated', statuses: graduatedStatuses, items: [] },
+        ];
+
+        // Sort active items into groups
+        items.forEach(item => {
+            const status = String(item.status || 'pending').toLowerCase();
+            let placed = false;
+            for (const group of groups) {
+                if (group.statuses.some(s => status.includes(s))) {
+                    group.items.push(item);
+                    placed = true;
+                    break;
+                }
+            }
+            if (!placed) {
+                // Default to first group (Active — Watching)
+                groups[0].items.push(item);
+            }
+        });
+
+        // Add archived items to Graduated group
+        archiveItems.forEach(item => {
+            groups[3].items.push(item);
+        });
+
+        // Render each non-empty group
+        groups.forEach(group => {
+            if (group.items.length === 0) return;
+
+            const heading = document.createElement('h3');
+            heading.className = 'status-group-heading';
+            heading.textContent = `${group.label} (${group.items.length})`;
+            container.appendChild(heading);
+
+            const grid = document.createElement('div');
+            grid.className = 'parking-grid';
+            group.items.forEach(item => {
+                grid.appendChild(createParkingLotCard(item));
+            });
+            container.appendChild(grid);
+        });
+    }
+
+    function createParkingLotCard(item) {
+        const card = document.createElement('div');
+        card.className = 'parking-card';
+
+        const status = String(item.status || 'pending').toLowerCase();
+        const statusInfo = getStatusInfo(status);
+        const parkId = item.park_id || item.id || '—';
+        const title = item.title || item.name || 'Untitled Item';
+        const category = item.category || item.type || '—';
+        const priority = item.priority || '—';
+        const created = item.created_at || item.date_created || item.created || '—';
+        const notes = item.notes || item.description || '';
+        const iid = item.id || item.park_id || item.title;
+
+        card.innerHTML = `
+            <div class="card-header">
+                <div class="title-row">
+                    <span class="park-id">${escapeHtml(String(parkId))}</span>
+                    <h3 class="card-name">${escapeHtml(title)}</h3>
+                    <span class="status-badge ${statusInfo.cls}">${statusInfo.label}</span>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="info-grid">
+                    <div class="info-item"><strong>Category:</strong> ${escapeHtml(String(category))}</div>
+                    <div class="info-item"><strong>Priority:</strong> ${escapeHtml(String(priority))}</div>
+                    <div class="info-item"><strong>Created:</strong> ${escapeHtml(String(created))}</div>
+                </div>
+                ${notes ? `<p class="card-desc">${escapeHtml(truncate(notes, 160))}</p>` : ''}
+                <button class="btn-details" onclick="showParkingLotDetail('${escapeAttr(String(iid))}')">View Details</button>
+            </div>
+        `;
+        return card;
+    }
+
+    // ---------- Drill-down modal ----------
+
+    function showParkingLotDetail(itemId) {
+        // Search both active and archived items
+        const item = pipelineData.parking_lot.find(p => String(p.id || p.park_id || p.title) === String(itemId))
+                  || pipelineData.parking_archive.find(p => String(p.id || p.park_id || p.title) === String(itemId));
+        if (!item) {
+            openModal('<p class="empty-state">Item not found.</p>');
+            return;
+        }
+        const status = String(item.status || 'pending').toLowerCase();
+        const statusInfo = getStatusInfo(status);
+
+        // Render every field on the item, including intake info, sparked_by, key_details, possible_actions
+        const known = new Set(['id','park_id','title','name','status','category','type','priority',
+                               'created_at','date_created','created','notes','description',
+                               'report_url','audio_urls','file_path','status_category','submitted_by','sparked_by','intake','details']);
+        const extraFields = Object.entries(item).filter(([k]) => !known.has(k));
+
+        const renderValue = (v) => {
+            if (v == null) return '<span class="muted">—</span>';
+            if (Array.isArray(v)) return v.length ? v.map(x => `<span class="tag">${escapeHtml(String(x))}</span>`).join(' ') : '<span class="muted">—</span>';
+            if (typeof v === 'object') return `<pre class="json-pre">${escapeHtml(JSON.stringify(v, null, 2))}</pre>`;
+            return escapeHtml(String(v));
+        };
+
+        let html = `
+            <div class="modal-header">
+                <h2>${escapeHtml(item.park_id || item.id || '')} — ${escapeHtml(item.title || item.name || 'Parking Lot Item')}</h2>
+                <button class="modal-close" onclick="closeModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="modal-meta">
+                    <span class="status-badge ${statusInfo.cls}">${statusInfo.label}</span>
+                    <span class="modal-meta-item"><strong>Category:</strong> ${escapeHtml(String(item.category || item.type || '—'))}</span>
+                    <span class="modal-meta-item"><strong>Priority:</strong> ${escapeHtml(String(item.priority || '—'))}</span>
+                    <span class="modal-meta-item"><strong>Created:</strong> ${escapeHtml(String(item.created_at || item.date_created || item.created || '—'))}</span>
+                </div>
+                ${item.notes || item.description ? `<p class="modal-desc">${escapeHtml(item.notes || item.description)}</p>` : ''}
+                ${item.report_url ? `
+                    <div style="margin: 16px 0; padding: 12px 16px; background: #161b22; border: 1px solid #30363d; border-radius: 8px;">
+                        <div class="detail-label" style="margin-bottom: 6px;">Research Report</div>
+                        <a href="${escapeAttr(item.report_url)}" target="_blank" style="color: #58a6ff; font-size: 1rem; text-decoration: none;">
+                            📄 View Full Report →
+                        </a>
+                    </div>
+                ` : ''}
+                ${item.audio_urls && item.audio_urls.length > 0 ? `
+                    <div style="margin: 16px 0; padding: 12px 16px; background: #161b22; border: 1px solid #30363d; border-radius: 8px;">
+                        <div class="detail-label" style="margin-bottom: 8px;">Audio (SoundLink)</div>
+                        ${item.audio_urls.map((url, i) => `
+                            <div style="margin-bottom: 8px;">
+                                <audio controls preload="none" style="width: 100%; max-width: 400px; height: 36px;">
+                                    <source src="${escapeAttr(url)}" type="audio/mpeg">
+                                </audio>
+                                <a href="${escapeAttr(url)}" target="_blank" style="color: #58a6ff; font-size: 0.85rem; text-decoration: none; margin-left: 8px;">
+                                    Part ${i+1} ↗
+                                </a>
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : ''}
+                ${extraFields.length > 0 ? `
+                    <h3 class="section-heading">Details</h3>
+                    <div class="detail-grid">
+                        ${extraFields.map(([k, v]) => `
+                            <div class="detail-row">
+                                <div class="detail-label">${escapeHtml(humanizeKey(k))}</div>
+                                <div class="detail-value">${renderValue(v)}</div>
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : ''}
+            </div>
+        `;
+        openModal(html);
+    }
+
+    // ---------- Modal plumbing ----------
+
+    function openModal(html) {
+        let overlay = document.getElementById('modal-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'modal-overlay';
+            overlay.className = 'modal-overlay';
+            overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+            document.body.appendChild(overlay);
+        }
+        const modal = document.createElement('div');
+        modal.className = 'modal';
+        modal.innerHTML = html;
+        overlay.innerHTML = '';
+        overlay.appendChild(modal);
+        overlay.style.display = 'flex';
+        document.addEventListener('keydown', escCloseModal);
+    }
+
+    function closeModal() {
+        const overlay = document.getElementById('modal-overlay');
+        if (overlay) overlay.style.display = 'none';
+        document.removeEventListener('keydown', escCloseModal);
+    }
+
+    function escCloseModal(e) { if (e.key === 'Escape') closeModal(); }
+
+    // ---------- Helpers ----------
+
+    function getStatusInfo(status) {
+        const s = String(status || '').toLowerCase();
+        const green  = ['completed', 'done', 'graduated', 'healthy', 'resolved', 'shipped'];
+        const orange = ['in_progress', 'active', 'executing', 'researching', 'in-progress', 'running'];
+        const gray   = ['pending', 'backlog', 'watching', 'submitted', 'queued', 'muted', 'on_hold', 'on-hold'];
+        const yellow = ['proposed', 'planning', 'draft', 'design'];
+        const red    = ['cancelled', 'declined', 'failed', 'blocked', 'critical', 'error'];
+
+        // Determine short label — use first keyword match, not the full status string
+        let label = s;
+        let cls = 'st-gray';
+
+        // Check if status CONTAINS any keyword (not just exact match)
+        if (green.some(kw => s.includes(kw)))        { cls = 'st-green';  label = green.find(kw => s.includes(kw)); }
+        else if (orange.some(kw => s.includes(kw)))  { cls = 'st-orange'; label = orange.find(kw => s.includes(kw)); }
+        else if (gray.some(kw => s.includes(kw)))    { cls = 'st-gray';   label = gray.find(kw => s.includes(kw)); }
+        else if (yellow.some(kw => s.includes(kw))) { cls = 'st-yellow'; label = yellow.find(kw => s.includes(kw)); }
+        else if (red.some(kw => s.includes(kw)))     { cls = 'st-red';    label = red.find(kw => s.includes(kw)); }
+
+        return { cls: cls, label: cap(label || s || 'pending') };
+    }
+
+    function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
+    function truncate(s, n) { return s.length > n ? s.slice(0, n) + '…' : s; }
+    function escapeHtml(s) {
+        return String(s).replace(/[&<"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function escapeAttr(s) { return escapeHtml(s).replace(/`/g, ''); }
+    function humanizeKey(k) {
+        return String(k).replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\b\w/g, c => c.toUpperCase());
+    }
+
+    function updateConnectionStatus(connected) {
+        let indicator = document.getElementById('connection-indicator');
+        if (!indicator) {
+            indicator = document.createElement('span');
+            indicator.id = 'connection-indicator';
+            indicator.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:10px;vertical-align:middle;';
+            const header = document.querySelector('.header h1');
+            if (header) header.appendChild(indicator);
+        }
+        indicator.style.background = connected ? '#44ff44' : '#ff4444';
+        indicator.style.boxShadow = connected ? '0 0 6px #44ff44' : '0 0 6px #ff4444';
+        indicator.title = connected ? 'Live polling active' : 'Connection lost';
+    }
+
+    function startPolling() {
+        fetchPipeline();
+        pollTimer = setInterval(fetchPipeline, POLL_INTERVAL);
+    }
+
+    function stopPolling() {
+        if (pollTimer) clearInterval(pollTimer);
+    }
+
+    document.addEventListener('DOMContentLoaded', startPolling);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopPolling();
+        else startPolling();
+    });
+
+    // Collapsible subheadings — delegated click handler
+    document.addEventListener('click', (e) => {
+        if (e.target.classList.contains('status-group-heading')) {
+            e.target.classList.toggle('collapsed');
+        }
+    });
+    </script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0d1117;
+            color: #c9d1d9;
+            line-height: 1.6;
+            padding: 20px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #161b22;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+        }
+
+        .header h1 {
+            color: #58a6ff;
+            font-size: 2rem;
+            margin-bottom: 10px;
+        }
+
+        .header .subtitle {
+            color: #8b949e;
+            font-size: 1.1rem;
+            margin-bottom: 10px;
+        }
+
+        .header .timestamp {
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+
+        .nav {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .nav a {
+            color: #58a6ff;
+            text-decoration: none;
+            padding: 8px 16px;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            background: #161b22;
+        }
+
+        .nav a:hover {
+            background: #21262d;
+        }
+
+        .summary {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+
+        .summary-card {
+            background: #161b22;
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            text-align: center;
+        }
+
+        .summary-card h3 {
+            font-size: 2rem;
+            color: #58a6ff;
+            margin-bottom: 5px;
+        }
+
+        .summary-card p {
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+
+        /* Sections */
+        .section {
+            margin-bottom: 40px;
+        }
+
+        .section-title {
+            color: #c9d1d9;
+            font-size: 1.3rem;
+            margin-bottom: 15px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #30363d;
+        }
+
+        .section-title .count {
+            color: #8b949e;
+            font-size: 0.9rem;
+            font-weight: normal;
+            margin-left: 8px;
+        }
+
+        /* Parking lot grid */
+        .parking-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(min(480px, 100%), 1fr));
+            gap: 20px;
+        }
+
+        @media (max-width: 768px) {
+            .parking-grid {
+                grid-template-columns: 1fr;
+                gap: 16px;
+            }
+        }
+
+        .status-group-heading {
+            color: #e6edf3;
+            font-size: 1.15rem;
+            margin: 24px 0 12px 0;
+            padding-bottom: 6px;
+            border-bottom: 1px solid #30363d;
+            grid-column: 1 / -1;
+            cursor: pointer;
+            user-select: none;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .status-group-heading::before {
+            content: '▾';
+            font-size: 0.9rem;
+            color: #8b949e;
+            transition: transform 0.15s ease;
+            display: inline-block;
+        }
+
+        .status-group-heading.collapsed::before {
+            transform: rotate(-90deg);
+        }
+
+        .status-group-heading.collapsed + * {
+            display: none;
+        }
+
+        .status-group-heading:first-child {
+            margin-top: 0;
+        }
+
+        .parking-card {
+            background: #161b22;
+            border-radius: 8px;
+            border: 1px solid #30363d;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .card-header {
+            background: #21262d;
+            padding: 16px 20px;
+            border-bottom: 1px solid #30363d;
+        }
+
+        .title-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .card-name {
+            color: #58a6ff;
+            font-size: 1.15rem;
+            margin: 0;
+            flex: 1 1 100%;
+            min-width: 0;
+            overflow-wrap: break-word;
+            word-break: normal;
+            text-align: left;
+            order: 2;
+        }
+
+        .park-id {
+            color: #8b949e;
+            font-family: monospace;
+            font-size: 0.85rem;
+            background: #0d1117;
+            padding: 2px 8px;
+            border-radius: 4px;
+            border: 1px solid #30363d;
+            flex-shrink: 0;
+            order: 1;
+        }
+
+        /* Status badges */
+        .status-badge {
+            padding: 4px 12px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            white-space: nowrap;
+            flex-shrink: 0;
+            order: 3;
+        }
+        .status-badge.small { font-size: 0.7rem; padding: 2px 8px; }
+
+        .st-green  { background: #44ff44; color: #000; }
+        .st-orange { background: #ff8800; color: #fff; }
+        .st-yellow { background: #ffcc00; color: #000; }
+        .st-gray   { background: #8b949e; color: #fff; }
+        .st-red    { background: #ff4444; color: #fff; }
+
+        .card-body {
+            padding: 18px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            flex: 1;
+            overflow-wrap: break-word;
+            word-break: normal;
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            gap: 10px;
+        }
+
+        .info-item {
+            color: #c9d1d9;
+            font-size: 0.9rem;
+            overflow-wrap: break-word;
+        }
+
+        .info-item strong {
+            color: #8b949e;
+        }
+
+        .card-desc {
+            color: #c9d1d9;
+            font-size: 0.9rem;
+            line-height: 1.5;
+            overflow-wrap: break-word;
+        }
+
+        .btn-details {
+            align-self: flex-start;
+            background: #21262d;
+            color: #58a6ff;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            padding: 6px 14px;
+            font-size: 0.9rem;
+            cursor: pointer;
+            margin-top: auto;
+        }
+
+        .btn-details:hover {
+            background: #30363d;
+        }
+
+        .empty-state {
+            color: #8b949e;
+            text-align: center;
+            padding: 40px 20px;
+            font-style: italic;
+            grid-column: 1 / -1;
+        }
+
+        /* ---------- Modal ---------- */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(13, 17, 23, 0.85);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .modal {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            max-width: 800px;
+            width: 100%;
+            max-height: 85vh;
+            overflow-y: auto;
+        }
+
+        .modal-header {
+            position: sticky;
+            top: 0;
+            background: #21262d;
+            padding: 16px 20px;
+            border-bottom: 1px solid #30363d;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            z-index: 1;
+        }
+
+        .modal-header h2 {
+            color: #58a6ff;
+            font-size: 1.2rem;
+            margin: 0;
+            word-break: break-word;
+        }
+
+        .modal-close {
+            background: none;
+            border: none;
+            color: #8b949e;
+            font-size: 1.6rem;
+            cursor: pointer;
+            line-height: 1;
+            padding: 0 6px;
+        }
+        .modal-close:hover { color: #ff4444; }
+
+        .modal-body {
+            padding: 20px;
+        }
+
+        .modal-meta {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 16px;
+        }
+
+        .modal-meta-item {
+            color: #c9d1d9;
+            font-size: 0.9rem;
+        }
+        .modal-meta-item strong { color: #8b949e; }
+
+        .modal-desc {
+            color: #c9d1d9;
+            margin-bottom: 20px;
+            line-height: 1.6;
+        }
+
+        .section-heading {
+            color: #8b949e;
+            font-size: 1rem;
+            margin-bottom: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        /* Parking lot detail grid */
+        .detail-grid {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .detail-row {
+            background: #21262d;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 10px 14px;
+        }
+
+        .detail-label {
+            color: #8b949e;
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 4px;
+        }
+
+        .detail-value {
+            color: #c9d1d9;
+            font-size: 0.95rem;
+            word-break: break-word;
+        }
+
+        .tag {
+            display: inline-block;
+            background: #161b22;
+            color: #58a6ff;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            padding: 2px 8px;
+            font-size: 0.82rem;
+            margin: 2px 4px 2px 0;
+        }
+
+        .muted { color: #8b949e; }
+
+        .json-pre {
+            background: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: 4px;
+            padding: 10px;
+            font-family: monospace;
+            font-size: 0.82rem;
+            color: #c9d1d9;
+            overflow-x: auto;
+            white-space: pre-wrap;
+        }
+
+        footer {
+            text-align: center;
+            padding: 20px;
+            color: #8b949e;
+            font-size: 0.85rem;
+        }
+
+        @media (max-width: 768px) {
+            .parking-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .summary {
+                grid-template-columns: repeat(2, 1fr);
+            }
+
+            .info-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .title-row {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+
+            .modal {
+                max-height: 90vh;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🅿️ Parking Lot</h1>
+        <div class="subtitle">Intake items, research, and graduated ideas</div>
+        <div class="timestamp">Last updated: Loading...</div>
+    </div>
+
+    <div class="nav">
+        <a href="/">← Back to Dashboard</a>
+    </div>
+
+    <div class="summary">
+        <div class="summary-card">
+            <h3 id="parking-lot-count">—</h3>
+            <p>Total Items</p>
+        </div>
+        <div class="summary-card">
+            <h3 id="parking-active-count">—</h3>
+            <p>Active</p>
+        </div>
+        <div class="summary-card">
+            <h3 id="parking-archived-count">—</h3>
+            <p>Graduated / Archived</p>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 class="section-title">Parking Lot <span class="count" id="parking-count"></span></h2>
+        <div id="parking-lot-container">
+            <div class="empty-state">Loading parking lot items...</div>
+        </div>
+    </div>
+
+    <footer>
+        <p>Parking Lot | AIOps Dashboard</p>
+        <p>Live polling active — updates every 30 seconds</p>
+    </footer>
+</body>
+</html>
